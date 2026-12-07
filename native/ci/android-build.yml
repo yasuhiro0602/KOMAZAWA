@@ -1,0 +1,99 @@
+# =============================================================================
+# 駒澤生のみかた — Android build (debug APK + UNSIGNED release AAB)
+# =============================================================================
+# DRAFT — not yet placed in the repo. When adopting:
+#   1. Copy this file to the KOMAZAWA repo as `.github/workflows/android-build.yml`.
+#   2. Adjust NATIVE_DIR below if `native/` does not sit at the repo root.
+#   3. The job assumes the repo checkout contains the master web assets
+#      (index.html, courses-*.js, icons/) in the PARENT directory of native/,
+#      because native/sync-www.sh copies them from ../ — same layout as the
+#      local workspace (~/workspace/komazawa-no-mikata/{index.html, native/}).
+#
+# Purpose at this stage: prove the Android project builds end to end.
+# The release AAB is UNSIGNED — Google Play will not accept it as-is.
+#
+# >>> LATER — release signing (fill in after the Google Play developer
+# >>> account exists and an upload key is created). You will need these
+# >>> GitHub Secrets:
+# >>>   ANDROID_KEYSTORE_BASE64     (upload keystore, base64-encoded)
+# >>>   ANDROID_KEYSTORE_PASSWORD
+# >>>   ANDROID_KEY_ALIAS
+# >>>   ANDROID_KEY_PASSWORD
+# >>> Then add a step that decodes the keystore and either passes
+# >>> -Pandroid.injected.signing.* properties to gradle or wires a
+# >>> signingConfig in android/app/build.gradle (do NOT commit the
+# >>> keystore or passwords to the repo).
+# =============================================================================
+
+name: Android build (debug APK + unsigned release AAB)
+
+on:
+  workflow_dispatch: {}
+  # Uncomment once adopted, if you want it on every push to main:
+  # push:
+  #   branches: [main]
+
+env:
+  # Path of this Capacitor project inside the repo checkout.
+  NATIVE_DIR: native
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22 # Capacitor 8 requires Node >= 20
+          cache: npm
+          cache-dependency-path: ${{ env.NATIVE_DIR }}/package-lock.json
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21' # Capacitor 8 Android sources target Java 21 (JDK 17 fails: invalid source release: 21)
+
+      # NOTE (2026-12-04): android-actions/setup-android@v3 failed on the
+      # current ubuntu-latest image (preinstalled sdkmanager version check /
+      # cmdline-tools download path). GitHub's ubuntu images already ship the
+      # Android SDK with sdkmanager on PATH, so install packages directly.
+      - name: Install SDK packages for compileSdk 36
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$SDKMANAGER" --install "platforms;android-36" "build-tools;36.0.0"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+
+      - name: Install dependencies
+        working-directory: ${{ env.NATIVE_DIR }}
+        run: npm ci
+
+      - name: Refresh www/ from the master assets and sync to Android
+        working-directory: ${{ env.NATIVE_DIR }}
+        run: |
+          bash ./sync-www.sh   # copies ../index.html etc. into www/
+          npx cap sync android
+
+      - name: Make gradlew executable
+        working-directory: ${{ env.NATIVE_DIR }}/android
+        run: chmod +x ./gradlew # the +x bit is lost through Windows checkouts
+
+      - name: Build debug APK
+        working-directory: ${{ env.NATIVE_DIR }}/android
+        run: ./gradlew assembleDebug
+
+      - name: Build release AAB (unsigned)
+        working-directory: ${{ env.NATIVE_DIR }}/android
+        run: ./gradlew bundleRelease
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-builds
+          path: |
+            ${{ env.NATIVE_DIR }}/android/app/build/outputs/apk/debug/app-debug.apk
+            ${{ env.NATIVE_DIR }}/android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error

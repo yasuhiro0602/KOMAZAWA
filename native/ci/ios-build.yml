@@ -1,0 +1,87 @@
+# =============================================================================
+# 駒澤生のみかた — iOS build (compile check, NO code signing)
+# =============================================================================
+# DRAFT — not yet placed in the repo. When adopting:
+#   1. Copy this file to the KOMAZAWA repo as `.github/workflows/ios-build.yml`.
+#   2. Adjust NATIVE_DIR below if `native/` does not sit at the repo root.
+#   3. The job assumes the repo checkout contains the master web assets
+#      (index.html, courses-*.js, icons/) in the PARENT directory of native/,
+#      because native/sync-www.sh copies them from ../ — same layout as the
+#      local workspace (~/workspace/komazawa-no-mikata/{index.html, native/}).
+#
+# Purpose at this stage: prove the iOS project COMPILES on a Mac runner.
+# It deliberately builds WITHOUT signing (CODE_SIGNING_ALLOWED=NO), so no
+# Apple Developer account / certificates are needed yet.
+#
+# >>> LATER — signing & store upload (fill in when Apple Developer Program
+# >>> registration is done). You will need these GitHub Secrets:
+# >>>   APPLE_CERTIFICATE_BASE64        (.p12 distribution certificate)
+# >>>   APPLE_CERTIFICATE_PASSWORD
+# >>>   APPLE_PROVISIONING_PROFILE_BASE64
+# >>>   APP_STORE_CONNECT_API_KEY_*     (for TestFlight/App Store upload)
+# >>> and switch the xcodebuild step to an archive + export flow.
+# =============================================================================
+
+name: iOS build (unsigned compile check)
+
+on:
+  workflow_dispatch: {}
+  # Uncomment once adopted, if you want it on every push to main:
+  # push:
+  #   branches: [main]
+
+env:
+  # Path of this Capacitor project inside the repo checkout.
+  NATIVE_DIR: native
+
+jobs:
+  build-ios:
+    runs-on: macos-latest
+    steps:
+      - name: Check out repo
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22 # Capacitor 8 requires Node >= 20
+          cache: npm
+          cache-dependency-path: ${{ env.NATIVE_DIR }}/package-lock.json
+
+      - name: Install dependencies
+        working-directory: ${{ env.NATIVE_DIR }}
+        run: npm ci
+
+      - name: Refresh www/ from the master assets and sync to iOS
+        working-directory: ${{ env.NATIVE_DIR }}
+        run: |
+          bash ./sync-www.sh   # copies ../index.html etc. into www/
+          npx cap sync ios
+
+      - name: Show available schemes (debug aid)
+        working-directory: ${{ env.NATIVE_DIR }}
+        run: xcodebuild -list -project ios/App/App.xcodeproj
+
+      # NOTE: xcodebuild needs a SHARED scheme named "App". Capacitor's
+      # generated scheme is shared by default in recent versions; if the
+      # step above lists no "App" scheme, open the project in Xcode once,
+      # mark the App scheme as Shared, and commit the resulting
+      # ios/App/App.xcodeproj/xcshareddata/ folder.
+      - name: Build (no code signing)
+        working-directory: ${{ env.NATIVE_DIR }}
+        run: |
+          xcodebuild build \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Release \
+            -destination 'generic/platform=iOS' \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-build-log
+          path: ~/Library/Logs/gym  # placeholder; xcodebuild stdout is in the job log
+          if-no-files-found: ignore
