@@ -6,11 +6,11 @@
 // - No "./splash.jpg" in the precache list: the Komazawa build has no splash.jpg
 //   (Sophia's precache tolerated per-file failures, but there is no point
 //   requesting a file that does not exist here).
-// - VERSION is stamped at build time by build_master16.py: the script writes
+// - VERSION is stamped at build time by build_master19.py: the script writes
 //   a placeholder and replaces it with the first 10 hex chars of the built
 //   index.html MD5 (as Sophia's deploy_prototype.py does), so every index
 //   change yields a byte-different sw.js and the old cache is dropped.
-const VERSION = "5aa5642879";
+const VERSION = "f3ba589514";
 const CACHE_NAME = "komazawa-" + VERSION;
 
 const PRECACHE_URLS = [

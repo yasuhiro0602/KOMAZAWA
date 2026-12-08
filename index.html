@@ -7069,6 +7069,36 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
           Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLon / 2) * Math.sin(dLon / 2);
         return 2 * R * Math.asin(Math.sqrt(a));
       }
+      /* 出席判定エリア（2026-12-08 変更）：中心350m円だけだと端の建物
+         （研究棟など）が判定から漏れるため、マップの建物ハイライト
+         矩形（.map-hl[data-bldg]）の位置を MAP_GEO_BOX で実座標に投影した
+         建物ごとの円との和集合で判定する。各円の半径は、矩形の中心から
+         角までの距離＋GPS誤差マージン60m。中心円も残すので、従来「圏内」
+         だった場所が「圏外」になることはない。深沢・玉川キャンパスには
+         位置の基準データが無いため対象外（従来どおり）。 */
+      var GEO_BLDGS = [
+        { bldg: "b1", lat: 35.62941, lon: 139.65659, r: 205 },
+        { bldg: "kinen", lat: 35.62903, lon: 139.65669, r: 165 },
+        { bldg: "honbu", lat: 35.62983, lon: 139.65764, r: 185 },
+        { bldg: "b4", lat: 35.63123, lon: 139.65804, r: 125 },
+        { bldg: "b7", lat: 35.63167, lon: 139.65909, r: 160 },
+        { bldg: "ken1", lat: 35.63226, lon: 139.65930, r: 175 },
+        { bldg: "ken3", lat: 35.63163, lon: 139.65996, r: 140 },
+        { bldg: "b3", lat: 35.63040, lon: 139.65915, r: 225 },
+        { bldg: "midori", lat: 35.62999, lon: 139.66048, r: 195 },
+        { bldg: "kouun", lat: 35.62863, lon: 139.65984, r: 130 },
+        { bldg: "zenken", lat: 35.62820, lon: 139.65901, r: 130 },
+        { bldg: "ken2", lat: 35.62834, lon: 139.66036, r: 175 },
+        { bldg: "lib", lat: 35.62707, lon: 139.65907, r: 165 }
+      ];
+      function geoOnCampusAt(lat, lon){
+        if (geoDistanceM(lat, lon, GEO_CAMPUS.lat, GEO_CAMPUS.lon) <= GEO_CAMPUS.radiusM) return true;
+        for (var i = 0; i < GEO_BLDGS.length; i++){
+          var b = GEO_BLDGS[i];
+          if (geoDistanceM(lat, lon, b.lat, b.lon) <= b.r) return true;
+        }
+        return false;
+      }
       var GEO_AUTO_LABEL = { a:"出席（駒沢で自動）", l:"遅刻（駒沢で自動）" };
       function curIdxFor(c){
         /* Meeting モデル: 今週の最初の開催の連番（0始まり）を返す。計画項目の番号ではない */
@@ -7223,7 +7253,10 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
         var html = '<div class="geo-set-row"><span><span class="gs-name">出欠を自動で記録する</span><span class="gs-meta">全体のオン／オフ。オンにすると位置情報の許可を求めます。現在地チップは位置が分かった時だけ出ます</span></span>' +
           '<span class="sw"><button class="switch" role="switch" aria-checked="'+(geoEnabled?"true":"false")+'" id="geo-master" aria-label="出欠の自動記録（位置情報）を全体でオン・オフ"></button></span></div>';
         if (geoMsg) html += '<p class="src-note" style="margin-top:8px">' + esc(geoMsg) + '</p>';
-        if (nativeGeoPlugin()) html += '<p class="src-note" style="margin-top:8px">アプリ版では、閉じている間もキャンパス付近にいるかを確認して出席を記録します（座標は保存・送信しません）。</p>';
+        if (nativeGeoPlugin()) html += '<p class="src-note" style="margin-top:8px">' + (nativePlatform() === "ios"
+          ? 'アプリ版では、キャンパスに入ったときにだけ位置を確認して出席を記録します（常時追跡はしません。座標は保存・送信しません）。'
+          : 'アプリ版では、閉じている間もキャンパス付近にいるかを確認して出席を記録します（座標は保存・送信しません）。') + '</p>';
+        if (nativeFenceAuth === "whenInUse") html += '<p class="src-note" style="margin-top:8px">位置情報が「アプリの使用中のみ許可」のため、アプリを閉じている間の自動記録は動きません。iPhoneの「設定」→「プライバシーとセキュリティ」→「位置情報サービス」で、このアプリを「常に許可」にすると有効になります。</p>';
         box.innerHTML = html;
         var master = document.getElementById("geo-master");
         if (master) master.addEventListener("click", function(){
@@ -7267,7 +7300,7 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
       }
       function applyGeoPosition(pos){
         /* 座標はこの判定にだけ使い、どこにも保存・送信しない */
-        geoOnCampus = geoDistanceM(pos.coords.latitude, pos.coords.longitude, GEO_CAMPUS.lat, GEO_CAMPUS.lon) <= GEO_CAMPUS.radiusM;
+        geoOnCampus = geoOnCampusAt(pos.coords.latitude, pos.coords.longitude);
         geoKnown = true;
         geoLastCheck = Date.now();
         /* 座標はマップ表示のためメモリにだけ保持する。保存・送信はしない */
@@ -7309,20 +7342,51 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
         if (geoEnabled) geoFetchPosition(false);
       }
 
-      /* ---------- native background location bridge (Batch 11):
-         ストア版（Capacitor）でのみ、コミュニティ製プラグイン
-         @capacitor-community/background-geolocation がバックグラウンド
-         でも位置の更新を届ける。各 fix は Web 版のワンショット測位と
-         同じ applyGeoPosition に流すので、出席のルール
-         （maybeAutoRecordAttendance）は完全に同一になる。座標は
-         判定にだけ使い、保存も送信もしない（B案のまま）。
-         Web（試作URL）ではプラグイン自体が存在しないため、この
+      /* ---------- native background location bridge (Batch 11 →
+         fence design 2026-12-08): ストア版（Capacitor）では、閉じて
+         いる間の自動出席のために位置を使う。方式は OS で違う。
+         - iOS: 常時追跡はしない。自作プラグイン CampusFence が
+           キャンパスのフェンス（CoreLocation の region monitoring）を
+           iOS に登録し、キャンパスに入ったときだけアプリが起きて
+           ワンショット測位を1回行い、Web 版と同じ applyGeoPosition に
+           流す。監視は iOS 側の仕組みなので、位置情報の矢印は
+           出っぱなしにならない。
+         - Android: 従来どおり @capacitor-community/background-geolocation
+           の watcher（常時更新）を使う（変更なし）。
+         Web（試作URL）ではどちらのプラグインも存在しないため、この
          ブロック全体が無力（inert）で、既存の動作は一切変わらない。
          設定の唯一の真実は geoEnabled（保存される設定）であり、
-         watcher は「設定 ON のときだけ」動く。 ---------- */
-      var nativeGeoWatcherId = null;
+         フェンス／watcher は「設定 ON のときだけ」動く。出席のルール
+         （maybeAutoRecordAttendance）は全方式で完全に同一。座標は
+         判定にだけ使い、保存も送信もしない（B案のまま）。 ---------- */
+      var CAMPUS_FENCES = [
+        /* 判定エリア（GEO_CAMPUS 円 ∪ GEO_BLDGS の全円）を覆う1つの円。
+           フェンスは「アプリを起こすため」のものなので判定エリアより
+           広くてよく、入った後の判定はワンショット実測で精密に行う。
+           駒沢キャンパスはコンパクトなため中心円1つで全域を覆える。
+           半径は、カバー対象の全円について dist(中心, 建物中心) +
+           建物半径 を満たす最小値＋目覚ましマージン40m で決めた
+           （最遠は研究棟1で 389m＋175m＝564m → 610m）。
+           導出と全棟カバーの検証: geofence-staging-20261208/
+           derive-fences.py と harness-fence-komazawa.js
+           （GEO_BLDGS を変えたら再検証すること）。
+           深沢・玉川キャンパスは位置の基準データが無いため対象外
+           （判定側の geoOnCampusAt と同じ）。 */
+        { id: "campus-center", lat: 35.6289, lon: 139.6581, radiusM: 610 }
+      ];
+      var nativeGeoWatcherId = null;   /* Android watcher の id（従来どおり） */
       var nativeGeoStarting = false;
-      function nativeGeoPlugin(){
+      var nativeFenceStarted = false;  /* iOS: フェンス登録済みか */
+      var nativeFenceListening = false;
+      var nativeFenceAuth = null;      /* iOS の許可状態（プラグインからの報告: "always" | "whenInUse" | "denied" | "restricted" | "notDetermined"） */
+      function nativePlatform(){
+        try {
+          if (typeof window === "undefined" || !window.Capacitor) return null;
+          if (typeof window.Capacitor.getPlatform !== "function") return null;
+          return window.Capacitor.getPlatform();
+        } catch (e) { return null; }
+      }
+      function bgGeoPlugin(){
         try {
           if (typeof window === "undefined" || !window.Capacitor) return null;
           var cap = window.Capacitor;
@@ -7333,8 +7397,80 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
           return plugin;
         } catch (e) { return null; }
       }
+      function campusFencePlugin(){
+        try {
+          if (typeof window === "undefined" || !window.Capacitor) return null;
+          var cap = window.Capacitor;
+          if (typeof cap.isNativePlatform === "function" && !cap.isNativePlatform()) return null;
+          if (!cap.Plugins || !cap.Plugins.CampusFence) return null;
+          var plugin = cap.Plugins.CampusFence;
+          if (typeof plugin.registerFences !== "function" || typeof plugin.unregisterFences !== "function") return null;
+          return plugin;
+        } catch (e) { return null; }
+      }
+      /* 「ネイティブの位置フィードが使えるか」の判定（設定画面の案内や
+         測位不可メッセージの出し分けに使う）。iOS ではフェンス方式が
+         本命で、フェンスプラグインが無い旧ビルドでは従来 watcher に倒す。 */
+      function nativeGeoPlugin(){
+        if (nativePlatform() === "ios") return campusFencePlugin() || bgGeoPlugin();
+        return bgGeoPlugin() || campusFencePlugin();
+      }
+      function handleFenceFix(ev){
+        if (!geoEnabled) return; /* OFF の間に届いた分は処理しない */
+        if (!ev || typeof ev.latitude !== "number" || typeof ev.longitude !== "number") return;
+        if (typeof ev.accuracy === "number" && ev.accuracy > 250) return; /* 粗すぎる測位は記録に使わない（分からなければ記録しない） */
+        /* ワンショット実測を Web 測位と同じ形に包んで同じ経路へ */
+        applyGeoPosition({ coords: { latitude: ev.latitude, longitude: ev.longitude } });
+      }
+      function attachFenceListener(plugin){
+        if (nativeFenceListening || typeof plugin.addListener !== "function") return;
+        nativeFenceListening = true;
+        try {
+          plugin.addListener("fenceEnter", handleFenceFix);
+          plugin.addListener("fenceAuth", function(ev){
+            if (ev && typeof ev.status === "string"){ nativeFenceAuth = ev.status; renderGeoSettings(); }
+          });
+        } catch (e) { nativeFenceListening = false; }
+      }
+      function drainPendingFenceFixes(plugin){
+        /* アプリが終了状態からフェンス入場で再起動された場合、入場時の
+           測位はプラグイン側に貯まっている。登録の直後に回収する。 */
+        if (typeof plugin.getPendingFixes !== "function") return;
+        try {
+          plugin.getPendingFixes().then(function(res){
+            var fixes = (res && res.fixes) || [];
+            for (var i = 0; i < fixes.length; i++) handleFenceFix(fixes[i]);
+          }, function(){});
+        } catch (e) {}
+      }
+      function fenceStart(){
+        var plugin = campusFencePlugin();
+        if (!plugin) return;
+        if (!geoEnabled) return;
+        attachFenceListener(plugin);
+        if (nativeFenceStarted || nativeGeoStarting) return;
+        nativeGeoStarting = true;
+        try {
+          plugin.registerFences({ regions: CAMPUS_FENCES }).then(function(res){
+            nativeGeoStarting = false;
+            nativeFenceStarted = true;
+            if (res && typeof res.status === "string"){ nativeFenceAuth = res.status; renderGeoSettings(); }
+            /* 登録の非同期の間に設定が OFF にされたら、すぐ解除する */
+            if (!geoEnabled) nativeGeoStop();
+            else drainPendingFenceFixes(plugin);
+          }, function(){
+            nativeGeoStarting = false;
+          });
+        } catch (e) { nativeGeoStarting = false; }
+      }
       function nativeGeoStart(){
-        var plugin = nativeGeoPlugin();
+        /* iOS はフェンス方式（常時追跡なし）。プラグインが無い旧ビルド
+           と Android は従来の watcher 方式のまま。 */
+        if (nativePlatform() === "ios" && campusFencePlugin()){
+          fenceStart();
+          return;
+        }
+        var plugin = bgGeoPlugin();
         if (!plugin) return;
         if (!geoEnabled) return;
         if (nativeGeoWatcherId !== null || nativeGeoStarting) return;
@@ -7363,7 +7499,17 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
         } catch (e) { nativeGeoStarting = false; }
       }
       function nativeGeoStop(){
-        var plugin = nativeGeoPlugin();
+        if (nativePlatform() === "ios"){
+          var fence = campusFencePlugin();
+          if (fence){
+            nativeFenceStarted = false;
+            try {
+              var fp = fence.unregisterFences();
+              if (fp && typeof fp.catch === "function") fp.catch(function(){});
+            } catch (e) {}
+          }
+        }
+        var plugin = bgGeoPlugin();
         if (!plugin || nativeGeoWatcherId === null) return;
         var id = nativeGeoWatcherId;
         nativeGeoWatcherId = null;
@@ -7428,14 +7574,13 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
       }
       function renderMapMe(){
         var state = mapMeState();
-        var zr = mapZoneRect();
         ["tabmap-stage", "map-stage"].forEach(function(id){
           var stage = document.getElementById(id);
           if (!stage) return;
           var els = mapMeEls(stage);
-          els.zone.style.display = geoEnabled ? "" : "none";
-          els.zone.style.left = zr.left + "%"; els.zone.style.top = zr.top + "%";
-          els.zone.style.width = zr.width + "%"; els.zone.style.height = zr.height + "%";
+          /* 2026-12-08: 判定エリアの円は表示しない（ユーザーの要望で
+             非表示化）。出席判定そのものは geoOnCampusAt で行う。 */
+          els.zone.style.display = "none";
           if (state === "off" || state === "denied" || state === "nofix"){
             els.pin.style.display = "none";
           } else {
