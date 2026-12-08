@@ -15,6 +15,14 @@ const config: CapacitorConfig = {
   appId: 'com.komazawa.mikata',
   appName: '駒澤生のみかた',
   webDir: 'www',
+  // White-flash fix (2026-12-09): the WKWebView underlay is white by
+  // default, so launch screen (purple) -> web paint showed a white flash.
+  // Paints the web view + scroll view the splash purple #462B73 until the
+  // web content paints. Verified against Capacitor 8 source:
+  // CAPInstanceDescriptor reads backgroundColor, CAPBridgeViewController
+  // applies it to webView + scrollView. Picked up by `npx cap sync ios`
+  // in ios-release.yml — no Xcode project edit needed.
+  backgroundColor: '#462B73',
   plugins: {
     // Native sign-in (same pattern as Sophia 2026-12-04): the plugin only
     // fetches the provider credential natively; the app finishes sign-in

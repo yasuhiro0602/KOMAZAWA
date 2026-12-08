@@ -8,6 +8,10 @@ class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let windowScene = scene as? UIWindowScene else { return }
 
         window = UIWindow(windowScene: windowScene)
+        // White-flash fix (2026-12-09): window underlay behind the web
+        // view — same purple as the launch screen (#462B73) so there is
+        // no white frame between launch and first web paint.
+        window?.backgroundColor = UIColor(red: 0.27450980, green: 0.16862745, blue: 0.45098039, alpha: 1)
         window?.rootViewController = CAPBridgeViewController()
         window?.makeKeyAndVisible()
 
