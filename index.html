@@ -3,6 +3,64 @@
   <head>
     <meta charset="utf-8" />
     <meta id="app-viewport" name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <script id="boot-diag">
+      /* ===== master33 (2026-12-10): 起動ステージ計測 =====
+         起動が実機でまだ重いため、まず起動経路のどこで時間を使っている
+         かを端末上で切り分ける。やることは時刻の記録だけで、起動の
+         挙動そのものは変えない。各マイルストーンで performance.now()
+         （ページ読込開始からの ms）を控え、localStorage
+         "komazawa-mikata-bootlog-v1" に前回起動分として保存する。
+         マイページの「起動ログ（前回）」には、このスクリプトが起動
+         直後に読み取った前回分だけを表示する（今回分で上書きしない）。
+         ネイティブ側（プロセス起動→WebView 生成）の時刻は JS から
+         届かないため記録しない。ここで測れるのは最初のインライン
+         スクリプト以降の区間だけである。 */
+      (function(){
+        var KEY = "komazawa-mikata-bootlog-v1";
+        var marks = {}, snapState = null, cells = 0, prev = null;
+        function now(){ try { return Math.round(performance.now()); } catch (e) { return 0; } }
+        try { prev = JSON.parse(localStorage.getItem(KEY) || "null"); } catch (e) { prev = null; }
+        marks.start = now();
+        function persist(){
+          try { localStorage.setItem(KEY, JSON.stringify({ v: 1, at: new Date().toISOString(), snap: snapState, cells: cells, marks: marks })); } catch (e) {}
+          render();
+        }
+        function fmt(n){ return (n == null) ? "—" : String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",") + " ms"; }
+        function render(){
+          var el = document.getElementById("boot-diag-body");
+          if (!el) return;
+          if (!prev || !prev.marks){ el.textContent = "まだ記録がありません。次回起動後に表示されます。"; return; }
+          var m = prev.marks;
+          var path = (prev.snap === "hit") ? "スナップショット表示" :
+            "通常描画（スナップショット" + (prev.snap === "invalid" ? "無効" : (prev.snap === "nosession" ? "なし・未ログイン" : "なし")) + "）";
+          var lines = [];
+          lines.push("日時: " + String(prev.at || "").replace("T", " ").slice(0, 19));
+          lines.push("経路: " + path + (prev.cells ? " / 科目セル " + prev.cells + " 件" : ""));
+          lines.push("スクリプト開始: " + fmt(m.start));
+          lines.push("スナップショット描画: " + (prev.snap === "hit" ? fmt(m.snap) : "—"));
+          lines.push("DOMContentLoaded: " + fmt(m.dcl));
+          lines.push("科目データ読込: " + fmt(m.courses));
+          lines.push("時間割の確定: " + fmt(m.settle));
+          lines.push("認証の解決: " + fmt(m.auth));
+          lines.push("読込完了 (load): " + fmt(m.load));
+          el.textContent = lines.join("\n");
+        }
+        window.__bootMark = function(name, extra){
+          if (marks[name] != null) return;
+          marks[name] = now();
+          if (name === "snap") snapState = (typeof extra === "string") ? extra : "absent";
+          if (name === "settle" && typeof extra === "number") cells = extra;
+          persist();
+        };
+        window.__bootDiagRender = render;
+        document.addEventListener("DOMContentLoaded", function(){ window.__bootMark("dcl"); render(); });
+        window.addEventListener("load", function(){ window.__bootMark("load"); });
+        try {
+          if (document.readyState === "complete") marks.load = now();
+          else if (document.readyState === "interactive") marks.dcl = now();
+        } catch (e) {}
+      })();
+    </script>
     <script>
       /* ネイティブアプリ（Capacitor）内ではページ全体のピンチズームを無効化する。
          ブラウザ / PWA では従来どおり拡大できるままにする。Capacitor のブリッジは
@@ -4126,6 +4184,43 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
   } catch (e) {}
 })();
 </script>
+<script id="boot-diag-snap">
+      /* master33: snap-boot の直後で時刻と結果を記録するだけの計測。
+         snap-boot 本体には触らない。状態の判定は読み取りのみ：
+         描画済みなら hit、保存 snap があるのに描かれていなければ
+         invalid、uid が無ければ nosession、それ以外は absent。 */
+      (function(){
+        try {
+          if (!window.__bootMark) return;
+          var st = "absent";
+          if (window.__snapPainted) st = "hit";
+          else {
+            var uid = null, i, k;
+            try { uid = localStorage.getItem("mikata-auth-uid-v1") || null; } catch (e) {}
+            if (!uid){
+              try {
+                for (i = 0; i < localStorage.length; i++){
+                  k = localStorage.key(i);
+                  if (k && k.indexOf("firebase:authUser:") === 0){
+                    var u = JSON.parse(localStorage.getItem(k) || "null");
+                    if (u && u.uid) uid = u.uid;
+                    break;
+                  }
+                }
+              } catch (e) {}
+            }
+            if (!uid) st = "nosession";
+            else {
+              try {
+                var d = JSON.parse(localStorage.getItem("komazawa-mikata-fullstate-v1::" + uid) || "null");
+                st = (d && d.snap) ? "invalid" : "absent";
+              } catch (e) { st = "absent"; }
+            }
+          }
+          window.__bootMark("snap", st);
+        } catch (e) {}
+      })();
+    </script>
 <!-- master30 (Sophia #373 移植): Sortable は元は <head> でパースを止めて
      いた。snap-boot より後・本体スクリプトより前のこの位置なら、回線が
      遅くてもスプラッシュとスナップショットが先に描け、本体からの利用
@@ -6754,6 +6849,12 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
                 <p class="fb-acct-status" id="fb-acct-note" role="status"></p>
               </div>
             </div>
+            <!-- master33: 起動ログ（前回）の表示カード。記録は端末内のみ -->
+            <div class="acard" id="boot-diag-card" aria-label="起動ログ">
+              <h3>起動ログ（前回）</h3>
+              <pre id="boot-diag-body" style="margin:0;font-size:11.5px;line-height:1.75;color:var(--app-sub);white-space:pre-wrap;word-break:break-all">まだ記録がありません</pre>
+              <p class="src-note" style="margin-top:8px">起動の各段階にかかった時間です（ページ読込開始からのミリ秒・端末内だけの記録）。起動が重いと感じたら、この画面のスクリーンショットを送ってください。</p>
+            </div>
             <!-- 設定は iPhone 設定風のリストに集約（2026-11-22）。各カードは設定シートへ移動 -->
             <div class="set-glabel">設定</div>
             <div class="set-group">
@@ -6929,6 +7030,7 @@ window.__loadCourses = function(){
       var s = document.createElement("script");
       s.src = "courses-light.js";
       s.onload = function(){
+        try { if (window.__bootMark) window.__bootMark("courses"); } catch (e) {} /* master33: 起動計測 */
         window.__coursesReady = true;
         var ws = window.__coursesWaiters;
         window.__coursesWaiters = [];
@@ -6938,7 +7040,7 @@ window.__loadCourses = function(){
       s.onerror = function(){
         if (s.parentNode) s.parentNode.removeChild(s);
         if (n < 1) setTimeout(function(){ attempt(n + 1); }, 2000);
-        else { window.__coursesPromise = null; resolve(); }
+        else { try { if (window.__bootMark) window.__bootMark("courses"); } catch (e) {} window.__coursesPromise = null; resolve(); } /* master33: 起動計測（読込を諦めた時刻） */
       };
       document.head.appendChild(s);
     };
@@ -19057,6 +19159,8 @@ window.__whenCoursesReady = function(cb){
             var __stored = JSON.parse(localStorage.getItem(__fsKey()) || "null");
             if (!__stored || !__stored.snap || __stored.snap.hash !== __hNow){ __lastSaved = ""; __save(); }
           } catch (e) {}
+          /* master33: 起動計測（確定描画の完了時刻と科目セル数） */
+          try { if (window.__bootMark) window.__bootMark("settle", document.querySelectorAll('#tt-grid [data-course]').length); } catch (e) {}
         };
         if (typeof window.__loadCourses === "function") window.__loadCourses().then(__afterCourses);
       }
@@ -33819,6 +33923,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
         };
 
         onAuthStateChanged(auth, async (user) => {
+          try { if (window.__bootMark) window.__bootMark("auth"); } catch (e) { /* master33: 起動計測の失敗を連携側に伝播させない */ }
           if (!user) {
             /* 第9弾：保存先をゲスト用に戻してから、ゲスト表示へ切り替える */
             if (typeof window.__fsSetAccount === "function") {
