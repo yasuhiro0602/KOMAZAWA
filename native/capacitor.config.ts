@@ -34,6 +34,13 @@ const config: CapacitorConfig = {
       skipNativeAuth: true,
       providers: ['google.com', 'apple.com'],
     },
+    // iCal feed import (master21): the task tab fetches the user's LMS
+    // calendar-export URL (.ics). Web fetch is blocked by CORS on those
+    // feeds, so the native HTTP bridge must be enabled for the in-app
+    // fetch path (CapacitorHttp) to appear. Added 2026-12-09.
+    CapacitorHttp: {
+      enabled: true,
+    },
   },
 };
 
