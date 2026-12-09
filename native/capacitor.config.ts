@@ -35,11 +35,14 @@ const config: CapacitorConfig = {
       providers: ['google.com', 'apple.com'],
     },
     // iCal feed import (master21): the task tab fetches the user's LMS
-    // calendar-export URL (.ics). Web fetch is blocked by CORS on those
-    // feeds, so the native HTTP bridge must be enabled for the in-app
-    // fetch path (CapacitorHttp) to appear. Added 2026-12-09.
+    // calendar-export URL (.ics) via the CapacitorHttp PLUGIN API
+    // (Plugins.CapacitorHttp.get), which is available without the global
+    // patch. The patch itself (enabled: true) rewrites window.fetch and
+    // XMLHttpRequest for ALL app traffic and breaks Firebase Auth's
+    // signInWithCredential calls (login broke in build 11) — it must stay
+    // OFF. Changed 2026-12-09.
     CapacitorHttp: {
-      enabled: true,
+      enabled: false,
     },
   },
 };

@@ -3952,6 +3952,132 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
             </div>
           </div>
 
+          <script id="snap-boot">
+/* ===== master22 (2026-12-09): スナップショット即時表示ブート =====
+   前回セッションで保存された fullstate の snap（科目ごとの解決済み
+   表示レコード）だけを使って、時間割グリッドをこの場で描く。
+   courses-light.js（8,540件）・本編スクリプト・Firebase・通信は
+   一切待たない。本編は裏で起動し、状態ハッシュが一致すれば
+   この描画をそのまま採用する（差し替えなし）。違えば通常描画で
+   正す。描画テンプレートは本編 renderTT と同一に揃えてある。 */
+(function(){
+  try {
+    var BASE = "komazawa-mikata-fullstate-v1";
+    var key = BASE, raw = null, uid = null, i, k;
+    try {
+      for (i = 0; i < localStorage.length; i++){
+        k = localStorage.key(i);
+        if (k && k.indexOf("firebase:authUser:") === 0){
+          try { var u = JSON.parse(localStorage.getItem(k) || "null"); if (u && u.uid) uid = u.uid; } catch (e) {}
+          break;
+        }
+      }
+      if (uid && localStorage.getItem(BASE + "::" + uid)) key = BASE + "::" + uid;
+      raw = localStorage.getItem(key);
+    } catch (e) { return; }
+    if (!raw) return;
+    var d = null;
+    try { d = JSON.parse(raw); } catch (e) { return; }
+    if (!d || d.v !== 1 || !d.snap || !d.snap.cells || !d.snap.cells.length) return;
+    var snap = d.snap;
+    /* 保存時ハッシュの再計算（保存後に状態が書き換わっていたら描かない） */
+    var basis = { inTT: d.inTT || [], placed: d.placed || {}, ov: d.ov || {}, dateOv: d.dateOv || {},
+      ttMaxP: d.ttMaxP, ttShowSat: d.ttShowSat, ttShowOd: d.ttShowOd,
+      term: snap.term, weekMon: snap.weekMon, today: snap.today };
+    var bs = JSON.stringify(basis), bh = 0;
+    for (i = 0; i < bs.length; i++){ bh = ((bh << 5) - bh + bs.charCodeAt(i)) | 0; }
+    if (bs.length + ":" + bh !== snap.hash) return;
+    /* 表示学期の判定（学期モジュールと同じ規則：保存値が SEMS に
+       あればそれ、無ければ 2026年度 秋学期） */
+    var SEMS = ["2026年度 秋学期", "2026年度 春学期", "2025年度 秋学期", "2025年度 春学期", "2024年度 秋学期", "2024年度 春学期"];
+    var sem = null;
+    try { sem = localStorage.getItem("komazawa-mikata-sem-v1"); if (sem) sem = sem.replace(/^(\d{4}) /, "$1年度 "); } catch (e) {}
+    var cur = "2026年度 秋学期";
+    if (sem && SEMS.indexOf(sem) >= 0) cur = sem;
+    var term = (cur === "2026年度 春学期") ? "spring" : (cur === "2026年度 秋学期") ? "autumn" : null;
+    if (!term || term !== snap.term) return;
+    var g = document.getElementById("tt-grid");
+    if (!g) return;
+    var PERIODS = [
+      {n:1, s:"9:00",  e:"10:30", sm:540,  em:630},
+      {n:2, s:"10:40", e:"12:10", sm:640,  em:730},
+      {n:3, s:"13:00", e:"14:30", sm:780,  em:870},
+      {n:4, s:"14:40", e:"16:10", sm:880,  em:970},
+      {n:5, s:"16:20", e:"17:50", sm:980,  em:1070},
+      {n:6, s:"18:00", e:"19:30", sm:1080, em:1170},
+      {n:7, s:"19:40", e:"21:10", sm:1180, em:1270}
+    ];
+    var DAYS = ["月","火","水","木","金","土"];
+    var nowD = new Date();
+    var TODAY_IDX = (nowD.getDay() >= 1 && nowD.getDay() <= 6) ? nowD.getDay() - 1 : -1;
+    var nowP = null;
+    if (TODAY_IDX >= 0){
+      var mins = nowD.getHours() * 60 + nowD.getMinutes();
+      for (i = 0; i < PERIODS.length; i++) if (mins >= PERIODS[i].sm && mins < PERIODS[i].em) nowP = PERIODS[i].n;
+    }
+    var monday = new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate() - ((nowD.getDay() + 6) % 7));
+    function dateOf(di){ return new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + di); }
+    function dsOf(dt){ return dt.getFullYear() + "-" + String(dt.getMonth() + 1).padStart(2, "0") + "-" + String(dt.getDate()).padStart(2, "0"); }
+    /* 週が変わっていたら休講・教室変更バッジは古いので出さない
+       （本編の再描画で正される） */
+    var sameWeek = (dsOf(monday) === snap.weekMon);
+    var maxP = (typeof snap.maxP === "number") ? snap.maxP : 7;
+    var visDays = snap.showSat ? [0,1,2,3,4,5] : [0,1,2,3,4];
+    var rows = ["22px"];
+    PERIODS.forEach(function(p){
+      if (p.n > maxP) return;
+      rows.push("1fr");
+      if (p.n === 2) rows.push("18px");
+    });
+    if (snap.showOd) rows.push("minmax(72px,.72fr)");
+    g.style.gridTemplateRows = rows.join(" ");
+    g.style.gridTemplateColumns = "28px repeat(" + visDays.length + ",minmax(0,1fr))";
+    var bySlot = {};
+    snap.cells.forEach(function(r){ bySlot[r.d + "|" + r.period] = r; });
+    var html = "<div></div>";
+    visDays.forEach(function(di){
+      var hd = dateOf(di);
+      html += '<div class="dh' + (di === TODAY_IDX ? " today" : "") + '">' + DAYS[di] + '<span class="dh-date">' + (hd.getMonth() + 1) + "/" + hd.getDate() + "</span></div>";
+    });
+    PERIODS.forEach(function(p, pi){
+      if (p.n > maxP) return;
+      html += '<div class="pl' + (nowP === p.n ? " now" : "") + '"><span class="pl-t pl-s">' + p.s + "</span><b>" + p.n + '</b><span class="pl-t pl-e">' + p.e + "</span></div>";
+      visDays.forEach(function(di){
+        var r = bySlot[di + "|" + p.n];
+        if (r){
+          var useChg = sameWeek ? r.chg : null;
+          var isCancel = (useChg === "cancel");
+          html += '<button class="cell course' + (isCancel ? " cancelled" : "") + ((nowP === p.n && di === TODAY_IDX) ? " nowcell" : "") + '" style="background:' + (isCancel ? "#E9E3DB" : r.bg) + ";color:" + (isCancel ? r.dark : r.ink) + '" data-course="' + r.code + '" data-day="' + r.cd + '" data-period="' + r.period + '" aria-label="' + (useChg ? r.aria : r.ariaBase) + '">' +
+            (useChg ? '<span class="chg-badge ' + (isCancel ? "cb-cancel" : "cb-room") + '">' + (isCancel ? "休" : r.chgLabel) + "</span>" : "") +
+            '<span class="cn' + r.titleCls + '">' + r.titleHtml + "</span>" +
+            '<span class="room" style="color:' + (isCancel ? r.dark : r.pill) + '">' + (useChg === "room" ? r.roomChgHtml : r.roomHtml) + "</span></button>";
+        } else {
+          html += '<button type="button" class="cell empty" data-add-day="' + di + '" data-add-period="' + p.n + '" aria-label="' + DAYS[di] + p.n + '限は空いています。タップして授業を追加"></button>';
+        }
+      });
+      if (pi === 1) html += '<div></div><div class="lunchrow">昼休み 12:20–13:10</div>';
+    });
+    if (snap.showOd){
+      html += '<div class="pl pl-od"><b>オンデマ</b></div>';
+      visDays.forEach(function(di){
+        var r = bySlot[di + "|8"];
+        if (r){
+          html += '<button class="cell course" style="background:' + r.bg + ";color:" + r.ink + '" data-course="' + r.code + '" data-day="' + r.cd + '" data-period="' + r.period + '" aria-label="' + r.aria + '">' +
+            '<span class="cn' + r.titleCls + '">' + r.titleHtml + "</span>" +
+            '<span class="room" style="color:' + r.pill + '">' + r.roomHtml + "</span></button>";
+        } else {
+          html += '<button type="button" class="cell empty" data-add-day="' + di + '" data-add-period="7" aria-label="' + DAYS[di] + ' オンデマンドは空いています。タップして授業を追加"></button>';
+        }
+      });
+    }
+    g.innerHTML = html;
+    g.setAttribute("data-snap", "1");
+    window.__snapPainted = { key: key, hash: snap.hash, term: snap.term };
+    if (window.__splashDone) window.__splashDone();
+  } catch (e) {}
+})();
+</script>
+
           <!-- ============ シラバス ============ -->
           <div class="screen view" id="view-syl">
             <div class="appbar"><button class="abar-btn btn-menu" type="button" aria-label="メニューを開く" aria-expanded="false"><svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M4 8h16M4 16h16"/></svg></button><div class="searchbox syl-appsearch"><input type="search" id="syl-q" placeholder="科目名・教員名・登録コードで検索" aria-label="シラバス検索" /></div></div>
@@ -6705,7 +6831,48 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
     </div>
 
     <script>window.__ONDEMAND = {"117001":"both","122301":"both","124001":"both","124002":"both","326411":"both","530101":"spring","530151":"autumn","530201":"spring","530251":"autumn","530401":"spring","530451":"autumn","530901":"spring","530951":"autumn","531201":"spring","531251":"autumn","532001":"spring","532101":"spring","532151":"autumn","532201":"spring","532301":"spring","532401":"spring","532451":"autumn","540651":"autumn","540701":"autumn","540751":"spring","543851":"spring","543901":"spring","543911":"spring","543951":"autumn","543961":"autumn","543971":"autumn","543981":"autumn","543991":"autumn","549101":"spring","549151":"autumn","549201":"spring"};</script>
-    <script src="courses-light.js"></script>
+    <script id="courses-lazy-loader">
+/* ===== master22 (2026-12-09): courses-light.js の遅延ロード =====
+   8,540件の科目データは時間割の初回表示には不要（前回保存の
+   スナップショットが代わりに描く）ため、静的 <script> を廃止し、
+   本編の背景リフレッシュと検索・詳細などの初回利用時に動的
+   ロードする。SW の stale-while-revalidate により、再訪時は
+   キャッシュから実質即時に返る。 */
+window.__coursesReady = false;
+window.__bootPending = false;
+window.__coursesPromise = null;
+window.__coursesWaiters = [];
+window.__loadCourses = function(){
+  if (window.__coursesReady) return Promise.resolve();
+  if (window.__coursesPromise) return window.__coursesPromise;
+  window.__coursesPromise = new Promise(function(resolve){
+    var attempt = function(n){
+      var s = document.createElement("script");
+      s.src = "courses-light.js";
+      s.onload = function(){
+        window.__coursesReady = true;
+        var ws = window.__coursesWaiters;
+        window.__coursesWaiters = [];
+        ws.forEach(function(f){ try { f(); } catch (e) {} });
+        resolve();
+      };
+      s.onerror = function(){
+        if (s.parentNode) s.parentNode.removeChild(s);
+        if (n < 1) setTimeout(function(){ attempt(n + 1); }, 2000);
+        else { window.__coursesPromise = null; resolve(); }
+      };
+      document.head.appendChild(s);
+    };
+    attempt(0);
+  });
+  return window.__coursesPromise;
+};
+window.__whenCoursesReady = function(cb){
+  if (window.__coursesReady){ setTimeout(cb, 0); return; }
+  window.__coursesWaiters.push(cb);
+  window.__loadCourses();
+};
+</script>
     <script>
       /* ---------- 管理者バッジ（第32弾） ----------
          users/{uid} の role が "admin" のユーザーの表示名の横に、
@@ -6774,7 +6941,9 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
          period===8 分岐）にそのまま乗せる。元のレコードとカタログデータ
          （courses-light.js / courses-rich-*.js）には一切触らない。 */
       function isOnDemandRec(c){ if (!c) return false; var t = (window.__ONDEMAND || {})[c.code]; return t === c.term || t === "both"; }
-      (function(){
+      window.__applyOdClones = function(){
+        if (window.__odClonesDone) return;
+        window.__odClonesDone = true;
         var clones = [];
         COURSES.forEach(function(c){
           if (!isOnDemandRec(c)) return;
@@ -6788,7 +6957,8 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
           clones.push(v);
         });
         clones.forEach(function(v){ COURSES.push(v); });
-      })();
+      };
+      window.__applyOdClones();
       /* ===== 詳細データの遅延読み込み（軽量化 2026-11-22） =====
          成績評価・授業計画・概要など重い項目は courses-rich-N.js 側に残し、最初は軽い一覧だけ読む。
          科目の詳細を開いた時に、その科目が入っているファイル1つだけを読み込んで項目を合体させる。 */
@@ -6856,6 +7026,7 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
          カウンタと学期確認（画面B）の集計が分解後の回数と一致する。
          上の COURSES は既に分解済みだが、将来まとめ表記が混入しても
          ここで必ず分解されるよう正規化を掛ける。 */
+      function __normalizeCoursePlans(){
       COURSES.forEach(function(c){
         if (!c.grading) c.grading = [];
         var expanded = [];
@@ -6871,6 +7042,8 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
         });
         c.plan = expanded;
       });
+      }
+      __normalizeCoursePlans();
       var IN_TT = []; try { var __savedInTt = JSON.parse(localStorage.getItem("komazawa-mikata-intt-v1") || "null"); if (Array.isArray(__savedInTt)) IN_TT = __savedInTt; } catch (e) {} function saveInTt(){ try { localStorage.setItem(window.__fsUid ? "komazawa-mikata-intt-v1::" + window.__fsUid : "komazawa-mikata-intt-v1", JSON.stringify(IN_TT)); } catch (e) {} }
       var TT_TERM = "autumn"; /* timetable semester: "spring" | "autumn" | null (no data) */
       var PLACED = {}; /* placed slot entries: key = code|day|period */
@@ -6881,7 +7054,8 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
       function placeEntry(c){ PLACED[ekey(c)] = true; if (IN_TT.indexOf(c.code) < 0) IN_TT.push(c.code); saveInTt(); }
       function placeCourseAll(c){ var sq = ++placeSeq; COURSES.forEach(function(x){ if (x.code === c.code && x.term === c.term && !x.odVirtual){ PLACED[ekey(x)] = true; PLACESEQ[ekey(x)] = sq; } }); if (IN_TT.indexOf(c.code) < 0) IN_TT.push(c.code); saveInTt(); }
       function unplaceCourseAll(code){ COURSES.forEach(function(x){ if (x.code === code){ delete PLACED[ekey(x)]; delete PLACESEQ[ekey(x)]; } }); var i = IN_TT.indexOf(code); if (i >= 0) IN_TT.splice(i, 1); saveInTt(); } function coursePlaced(code){ var pre = code + "|"; for (var k in PLACED){ if (PLACED[k] && k.indexOf(pre) === 0) return true; } return false; } /*KOMAZAWA-MOCK-PERF-PLACED*/
-      COURSES.forEach(function(c){ if (IN_TT.indexOf(c.code) >= 0 && !c.odVirtual) PLACED[ekey(c)] = true; });
+      function __seedPlacedFromInTt(){ COURSES.forEach(function(c){ if (IN_TT.indexOf(c.code) >= 0 && !c.odVirtual) PLACED[ekey(c)] = true; }); }
+      __seedPlacedFromInTt();
       window.__ttSetSem = function(t){ TT_TERM = t; renderTT(); renderCreditsBar(); renderTwin(); renderSyl(); renderNextStrip(); notifyRgTt(); };
       /* ===== 履修登録との連動ブリッジ =====
          履修登録（別スクリプト）は window.__ttOccupied() で「時間割に既に
@@ -7733,7 +7907,8 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
          （COURSE_HUES 末尾「パープル」の deep = #462B73 × 白文字）に統一。
          利用者が授業ごとに変えた色は fullstate の ov に絶対値で保存され、
          起動時に __persistRestore がこの初期値の後から復元するので保持される。 */
-      COURSES.forEach(function(c){ c.hueIdx = COURSE_HUES.length - 1; c.density = "deep"; syncColor(c); });
+      function __initCourseColours(){ COURSES.forEach(function(c){ c.hueIdx = COURSE_HUES.length - 1; c.density = "deep"; syncColor(c); }); }
+      __initCourseColours();
       /* WCAG contrast, computed live so the colour panel can show the real
          ratios of the combination the student is looking at. */
       function relLum(hex){
@@ -14643,6 +14818,12 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
         return list.length;
       }
       function icalRefresh(manual){
+        /* master22: 科目名の照合には courses が要るため、データ到着を待ってから取り込む */
+        if (window.__coursesReady === false && typeof window.__whenCoursesReady === "function"){
+          window.__whenCoursesReady(function(){ icalRefresh(manual); });
+          if (manual) icalSetStatus("科目データを読み込んでから取り込みます…");
+          return Promise.resolve(false);
+        }
         var url = icalGetUrl().trim();
         if (!url){ if (manual) icalSetStatus("まずカレンダーエクスポートURLを貼って保存してください。"); return Promise.resolve(false); }
         icalSetStatus("カレンダーを取得しています…");
@@ -14686,7 +14867,7 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
         /* 起動時の自動再取得（6時間以上空いていたら、裏で静かに） */
         var last = icalGetLast();
         if (icalGetUrl() && (!last || !last.at || Date.now() - last.at > 6 * 3600000)){
-          setTimeout(function(){ try { icalRefresh(false); } catch (e) {} }, 4000);
+          setTimeout(function(){ var go = function(){ try { icalRefresh(false); } catch (e) {} }; if (typeof window.__whenCoursesReady === "function") window.__whenCoursesReady(go); else go(); }, 4000);
         }
       })();
       function openTaskSheet(editId, presetDate){
@@ -17819,6 +18000,60 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
           document.getElementById("sheet-creview-mine").classList.add("on");
         });
       })();
+      /* ===== master22 (2026-12-09): 起動スナップショット =====
+         __snapshot() に、登録科目ごとの「解決済み表示レコード」(snap) を
+         付け足す。次回起動時、snap-boot（本編より前の小さなスクリプト）が
+         これだけを使って時間割グリッドを即描画する。色は ov 適用後の
+         解決済み bg/ink を複写するので、描画側で色計算は不要になる。
+         ハッシュは inTT/placed/ov/dateOv/表示設定/学期/週/当日の要約で、
+         本編の再計算と一致すれば裏の再描画でグリッドを差し替えない。 */
+      function __snapBasis(o, term, weekMon, today){
+        return { inTT: o.inTT || [], placed: o.placed || {}, ov: o.ov || {}, dateOv: o.dateOv || {},
+          ttMaxP: o.ttMaxP, ttShowSat: o.ttShowSat, ttShowOd: o.ttShowOd, term: term, weekMon: weekMon, today: today };
+      }
+      function __snapHashOf(o){
+        var s = JSON.stringify(__snapBasis(o, TT_TERM, dateStrForWeekday(0, 0), dateStrOf(new Date())));
+        var h = 0;
+        for (var i = 0; i < s.length; i++){ h = ((h << 5) - h + s.charCodeAt(i)) | 0; }
+        return s.length + ":" + h;
+      }
+      function __buildSnap(o){
+        if (!window.__LIGHT || !window.__LIGHT.length || !TT_TERM) return undefined;
+        var cells = [];
+        var visDays = TT_SHOW_SAT ? [0, 1, 2, 3, 4, 5] : [0, 1, 2, 3, 4];
+        PERIODS.forEach(function(p){
+          if (p.n > TT_MAXP) return;
+          visDays.forEach(function(di){
+            var c = courseAt(di, p.n);
+            if (!c) return;
+            var chg = effChange(c.code, dateStrForWeekday(di, 0));
+            var roomTxt = (chg && chg.type === "room") ? chg.newRoom : c.room;
+            var ariaBase = esc(dispTitle(c)) + " " + DAYS[di] + p.n + "限 " + p.s + "–" + p.e + " 教室 " + esc(c.room);
+            cells.push({ code: c.code, d: di, cd: c.day, period: c.period,
+              titleHtml: cellTitleHtml(c), titleCls: titleCls(c),
+              roomHtml: esc(cellRoom(c.room)), roomChgHtml: esc(cellRoom(roomTxt)),
+              bg: resBg(c), ink: resInk(c), pill: pillTextOf(c), dark: darkInkOf(c),
+              chg: chg ? chg.type : null, chgLabel: chg ? chg.label : null,
+              aria: chg ? (esc(dispTitle(c)) + " " + DAYS[di] + p.n + "限 " + p.s + "–" + p.e + " 教室 " + esc(roomTxt) + "（今週の変更：" + chg.label + "）") : ariaBase,
+              ariaBase: ariaBase });
+          });
+        });
+        if (TT_SHOW_OD){
+          visDays.forEach(function(di){
+            var oc = courseAt(di, 8);
+            if (!oc) return;
+            var ariaOd = esc(dispTitle(oc)) + " " + DAYS[di] + " オンデマンド 教室 " + esc(oc.room);
+            cells.push({ code: oc.code, d: di, cd: oc.day, period: 8,
+              titleHtml: cellTitleHtml(oc), titleCls: titleCls(oc),
+              roomHtml: esc(cellRoom(oc.room)), roomChgHtml: esc(cellRoom(oc.room)),
+              bg: resBg(oc), ink: resInk(oc), pill: pillTextOf(oc), dark: darkInkOf(oc),
+              chg: null, chgLabel: null, aria: ariaOd, ariaBase: ariaOd });
+          });
+        }
+        if (!cells.length) return undefined;
+        return { v: 1, term: TT_TERM, maxP: TT_MAXP, showSat: !!TT_SHOW_SAT, showOd: !!TT_SHOW_OD,
+          weekMon: dateStrForWeekday(0, 0), today: dateStrOf(new Date()), hash: __snapHashOf(o), cells: cells };
+      }
       function __snapshot(){
         try { if (typeof IN_TT !== "undefined") IN_TT.forEach(function(code){ if (!ttAddedAt[code]) ttAddedAt[code] = Date.now(); }); } catch (e) {}
         var ov = {};
@@ -17849,7 +18084,7 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
         try { tabOrderSub = Array.prototype.map.call(
           document.querySelectorAll("#drawer-nav-sub .drawer-item"),
           function(b){ return b.getAttribute("data-view") || b.id || ""; }); } catch (e) {}
-        return { v: 1, inTT: IN_TT.slice(), placed: PLACED, pseq: PLACESEQ, placeSeq: placeSeq,
+        var __snapObj = { v: 1, inTT: IN_TT.slice(), placed: PLACED, pseq: PLACESEQ, placeSeq: placeSeq,
           ov: ov, sess: sessState, attRec: collectAttRec(), attDel: attDel, attModel: 2, sessTs: sessTs,
           geo: { e: geoEnabled, per: geoPerCourse, autos: geoAutos, v: 2 },
           prof: prof, ttMaxP: TT_MAXP, ttShowSat: TT_SHOW_SAT, ttShowOd: TT_SHOW_OD,
@@ -17861,8 +18096,12 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
           tabOrder: tabOrder, tabOrderSub: tabOrderSub,
           attLim: (typeof attLimitMap === "function") ? attLimitMap() : undefined,
           monthGroup: (typeof monthGroupCourses !== "undefined") ? (monthGroupCourses ? "on" : "off") : undefined };
+        try { var __sn = __buildSnap(__snapObj); if (__sn) __snapObj.snap = __sn; } catch (e) {}
+        return __snapObj;
       }
       function __save(){
+        /* master22: データ到着前の保存は ov/snap を欠落させるため抑止する */
+        if (window.__bootPending) return;
         try {
           var str = JSON.stringify(__snapshot());
           if (str === __lastSaved) return;
@@ -18059,7 +18298,7 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
         try {
           if (uid && !localStorage.getItem(target)){
             var base = localStorage.getItem(__LS_KEY);
-            if (base) { try { var __bj = JSON.parse(base); delete __bj.crev; delete __bj.crevSeq; delete __bj.crevHelp; delete __bj.crevRep; delete __bj.inTT; delete __bj.placed; delete __bj.pseq; delete __bj.placeSeq; delete __bj.ttAdded; localStorage.setItem(target, JSON.stringify(__bj)); } catch (e) { localStorage.setItem(target, base); } }
+            if (base) { try { var __bj = JSON.parse(base); delete __bj.crev; delete __bj.crevSeq; delete __bj.crevHelp; delete __bj.crevRep; delete __bj.inTT; delete __bj.placed; delete __bj.pseq; delete __bj.placeSeq; delete __bj.ttAdded; delete __bj.snap; localStorage.setItem(target, JSON.stringify(__bj)); } catch (e) { localStorage.setItem(target, base); } }
             /* 第27弾：ゲスト時代の実データを引き継いだ場合は、その保存を
                「今」として記録し、古いクラウド状態に上書きされないようにする */
             if (base) { try { localStorage.setItem(target + "::savedAt", String(Date.now())); } catch (e) {} }
@@ -18137,6 +18376,8 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
       /* 同期用ペイロード（ブリッジが Firestore へ書く形）。ゲスト時は null。 */
       window.__stateExport = function(){
         if (!__fsUid) return null;
+        /* master22: 不完全な状態（科目データ未着）をクラウドへ送らない */
+        if (window.__bootPending) return null;
         var snap;
         try { snap = __snapshot(); } catch (e) { return null; }
         if (!snap) return null;
@@ -18215,34 +18456,127 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
       }
       /* ログイン直後にブリッジから呼ばれる（初回アップロード用） */
       window.__stateRequestPush = function(){ try { __syncSchedulePush(); } catch (e) {} };
+      /* ===== master22 (2026-12-09): スナップショット即時表示ブート =====
+         courses-light.js を起動経路から外した（静的 <script> を廃止し、
+         courses-lazy-loader の動的ロードへ変更）ため、起動は2段階になる。
+         - 同期パス（__LIGHT が既にある場合のみ）: 従来どおり即時フル起動。
+         - 遅延パス: 状態の復元だけ先に行い（保存はデータ到着まで抑止し、
+           snap-boot の描画を守るため renderTT をガードする）、データ
+           到着後に初期化を正規の順序でやり直す。状態ハッシュが
+           スナップショットと一致すればグリッドは差し替えない
+           （チラつきなし）。違えば通常描画で正す。 */
+      function __bootRenders(){
+        renderTT(); renderNextStrip(); renderFacFilter(); renderSyl(); renderTwin(); applyTheme(currentTheme); renderThemePicker(); renderTasks(); renderProfileCard();
+        if (window.__splashDone) window.__splashDone();
+        /* master20: 学事暦（renderCal）と月表示（renderMonth）は起動画面では
+           見えないため初回描画から外し、60ms 後に描く（先行事例と同じ作法）。 */
+        setTimeout(function(){ try { renderCal(); } catch (e) {} try { renderMonth(); } catch (e) {} }, 60);
+        renderGeoChip(); renderGeoSettings();
+        geoBootCheck();
+        nativeGeoSync();
+        syncTaskNotifs(); /* ネイティブ：復元された課題のリマインドを予約し直す（許可済みのときだけ） */
+      }
+      function __taskUnifyMigration(){
+        /* 課題の色をテーマカラーに統一（2026-11-24・1回だけ）。色を変える
+           機能自体は残すので、この後に編集シートで色を付けた課題はその色で出る */
+        try {
+          if (!localStorage.getItem("komazawa-mikata-task-unify-v1")){
+            tasks.forEach(function(t){ t.color = "normal"; });
+            localStorage.setItem("komazawa-mikata-task-unify-v1", "1");
+            __save();
+          }
+        } catch (e) {}
+      }
+      function __bootSaveHooks(){
+        setInterval(__save, 800);
+        window.addEventListener("pagehide", __save);
+        document.addEventListener("visibilitychange", function(){ if (document.visibilityState === "hidden") __save(); });
+      }
       __captureDefaults();
       /* 第9弾：アカウント切替で切替先の保存が空だった場合の種
          （復元前の素の状態のスナップショット） */
       var __factoryStr = "";
       try { __factoryStr = JSON.stringify(__snapshot()); } catch (e) {}
       __persistRestore();
-      /* 課題の色をテーマカラーに統一（2026-11-24・1回だけ）。色を変える
-         機能自体は残すので、この後に編集シートで色を付けた課題はその色で出る */
-      try {
-        if (!localStorage.getItem("komazawa-mikata-task-unify-v1")){
-          tasks.forEach(function(t){ t.color = "normal"; });
-          localStorage.setItem("komazawa-mikata-task-unify-v1", "1");
-          __save();
-        }
-      } catch (e) {}
-      setInterval(__save, 800);
-      window.addEventListener("pagehide", __save);
-      document.addEventListener("visibilitychange", function(){ if (document.visibilityState === "hidden") __save(); });
-      renderTT(); renderNextStrip(); renderFacFilter(); renderSyl(); renderTwin(); applyTheme(currentTheme); renderThemePicker(); renderTasks(); renderProfileCard();
-      if (window.__splashDone) window.__splashDone();
-      /* master20: 学事暦（renderCal）と月表示（renderMonth）は起動画面では
-         見えないため初回描画から外し、60ms 後に描く（先行事例と同じ
-         作法。どちらも画面を開くときに再描画される）。 */
-      setTimeout(function(){ try { renderCal(); } catch (e) {} try { renderMonth(); } catch (e) {} }, 60);
-      renderGeoChip(); renderGeoSettings();
-      geoBootCheck();
-      nativeGeoSync();
-      syncTaskNotifs(); /* ネイティブ：復元された課題のリマインドを予約し直す（許可済みのときだけ） */
+      if (window.__LIGHT && window.__LIGHT.length){
+        __taskUnifyMigration();
+        __bootSaveHooks();
+        __bootRenders();
+      } else {
+        /* 遅延パス：データ到着まで保存を抑止する（__save / __stateExport の
+           ガードが window.__bootPending を見る）。renderTT のガードは、
+           学期適用・認証・アカウント切替などが先に描画を試みても
+           スナップショット描画を空グリッドで上書きしないため。 */
+        window.__bootPending = true;
+        var __renderTTOrig = renderTT;
+        renderTT = function(){
+          if (window.__bootPending){ window.__gridRenderQueued = true; return; }
+          return __renderTTOrig.apply(this, arguments);
+        };
+        __bootSaveHooks();
+        if (window.__snapPainted && window.__splashDone) window.__splashDone();
+        var __bootRetries = 0;
+        var __afterCourses = function(){
+          if (!window.__LIGHT || !window.__LIGHT.length){
+            if (__bootRetries++ < 3) setTimeout(function(){ window.__loadCourses().then(__afterCourses); }, 3000);
+            return;
+          }
+          COURSES = window.__LIGHT;
+          __bySlotCode = null;
+          window.__odClonesDone = false;
+          if (typeof window.__applyOdClones === "function") window.__applyOdClones();
+          __normalizeCoursePlans();
+          __seedPlacedFromInTt();
+          __initCourseColours();
+          __captureDefaults();
+          try { __factoryStr = JSON.stringify(__snapshot()); } catch (e) {}
+          window.__bootPending = false;
+          __persistRestore();
+          __taskUnifyMigration();
+          var __painted = window.__snapPainted;
+          var __skipGrid = false;
+          try {
+            var __g = document.getElementById("tt-grid");
+            __skipGrid = !!(__painted && __painted.key === __fsKey() && __painted.hash === __snapHashOf(__snapshot()) && __g && __g.getAttribute("data-snap") === "1");
+          } catch (e) {}
+          if (__skipGrid){
+            /* スナップショット描画をそのまま採用する。renderTT が付けていた
+               セルのタップリスナーだけを同じ内容で付け直す。 */
+            try {
+              var __g2 = document.getElementById("tt-grid");
+              __g2.querySelectorAll("[data-course]").forEach(function(el){
+                el.addEventListener("click", function(){ openCourse(el.getAttribute("data-course"), el.getAttribute("data-day") != null ? +el.getAttribute("data-day") : null, el.getAttribute("data-period") != null ? +el.getAttribute("data-period") : null); });
+              });
+              __g2.querySelectorAll("[data-add-day]").forEach(function(el){
+                el.addEventListener("click", function(){ openAddSheet(parseInt(el.getAttribute("data-add-day"), 10), parseInt(el.getAttribute("data-add-period"), 10)); });
+              });
+            } catch (e) {}
+            try { renderTtDash(); } catch (e) {}
+            renderNextStrip(); renderFacFilter(); renderSyl(); renderTwin(); applyTheme(currentTheme); renderThemePicker(); renderTasks(); renderProfileCard();
+            if (window.__splashDone) window.__splashDone();
+            setTimeout(function(){ try { renderCal(); } catch (e) {} try { renderMonth(); } catch (e) {} }, 60);
+            renderGeoChip(); renderGeoSettings();
+            geoBootCheck();
+            nativeGeoSync();
+            syncTaskNotifs(); /* ネイティブ：復元された課題のリマインドを予約し直す（許可済みのときだけ） */
+          } else {
+            __bootRenders();
+          }
+          try { if (typeof notifyRgTt === "function") notifyRgTt(); } catch (e) {}
+          if (window.__gridRenderQueued){
+            window.__gridRenderQueued = false;
+            try { __fsRerender(); } catch (e) {}
+          }
+          /* 保存済みスナップショットが無い／古い場合は、この起動で作り直す
+             （次回起動から即時表示になる） */
+          try {
+            var __hNow = __snapHashOf(__snapshot());
+            var __stored = JSON.parse(localStorage.getItem(__fsKey()) || "null");
+            if (!__stored || !__stored.snap || __stored.snap.hash !== __hNow){ __lastSaved = ""; __save(); }
+          } catch (e) {}
+        };
+        if (typeof window.__loadCourses === "function") window.__loadCourses().then(__afterCourses);
+      }
       setInterval(webNotifTick, 30000); /* Web：開いている間のリマインド通知チェック */
       setTimeout(webNotifTick, 5000);
       setInterval(geoRecheck, 5 * 60 * 1000);
@@ -23040,33 +23374,14 @@ var FMT = {
 })();
 </script>
 <script id="boot-gate-fix">
+/* master22 (2026-12-09): ブートゲートは廃止した。描画済みの時間割を
+   認証待ちで隠す仕組み（#view-tt.boot-pending）が「白い空画面」の
+   主因だったため、ここでは何も隠さない。先に描いて、認証・同期が
+   解決したら既存の __fsRerender / __stateImport の経路で正す。 */
 (function(){
   var v = document.getElementById('view-tt');
-  if (!v) return;
-  /* master20 (2026-12-09): ネイティブアプリ版では、永続セッションが
-     端末に残っている再訪ユーザーはゲート自体を掛けない（先行事例
-     と同じ作法）。ネイティブの認証は localStorage 永続化なので、
-     firebase:authUser: キーの有無が再訪の証拠になる。新規ユーザーと
-     Web 版は従来どおり（上限は Web 3000ms / ネイティブ 1200ms）。 */
-  var __isNative = false;
-  try { __isNative = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === 'function' && window.Capacitor.isNativePlatform()); } catch (e) {}
-  if (__isNative){
-    try {
-      for (var i = 0; i < localStorage.length; i++){
-        var k = localStorage.key(i);
-        if (k && k.indexOf('firebase:authUser:') === 0) return;
-      }
-    } catch (e) {}
-  }
-  v.classList.add('boot-pending');
-  var t0 = Date.now();
-  var cap = __isNative ? 1200 : 3000;
-  var iv = setInterval(function(){
-    if (typeof window.__fbAccount !== 'undefined' || Date.now() - t0 > cap){
-      v.classList.remove('boot-pending');
-      clearInterval(iv);
-    }
-  }, 100);
+  if (v) v.classList.remove('boot-pending');
+  window.__bootGateAbolished = true;
 })();
 </script>
 <script id="guest-login-fix">
