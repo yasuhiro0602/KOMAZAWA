@@ -5,6 +5,11 @@
 #     inside Capacitor).
 #   - manifest.webmanifest is intentionally NOT copied (PWA manifest is
 #     ignored by the native shells).
+#   - courses-rich-1.js .. courses-rich-6.js and plan-meta.js ARE copied
+#     (added 2026-12-09, master27/master28 package): the course detail
+#     data (grading / plan / textbook / notes for all 8,540 courses) and
+#     the plan-normalisation meta. index.html loads them lazily when a
+#     course detail opens — without them details stay empty.
 #   - courses-light.js IS copied: Komazawa's 8,540 syllabus entries live
 #     in this separate file (unlike Aoyama, where they are inline) and
 #     index.html loads it — without it the timetable is empty.
@@ -22,6 +27,10 @@ mkdir -p "$WWW_DIR/icons"
 
 cp "$APP_DIR/index.html"       "$WWW_DIR/index.html"
 cp "$APP_DIR/courses-light.js" "$WWW_DIR/courses-light.js"
+for n in 1 2 3 4 5 6; do
+  cp "$APP_DIR/courses-rich-$n.js" "$WWW_DIR/courses-rich-$n.js"
+done
+cp "$APP_DIR/plan-meta.js" "$WWW_DIR/plan-meta.js"
 cp "$APP_DIR/terms.html"       "$WWW_DIR/terms.html"
 cp "$APP_DIR/privacy.html"     "$WWW_DIR/privacy.html"
 
@@ -39,7 +48,7 @@ done
 # data file is missing, empty, or not the expected __LIGHT payload, and if
 # any copied asset is empty. Do not soften these into warnings.
 fail=0
-for f in index.html courses-light.js terms.html privacy.html; do
+for f in index.html courses-light.js courses-rich-1.js courses-rich-2.js courses-rich-3.js courses-rich-4.js courses-rich-5.js courses-rich-6.js plan-meta.js terms.html privacy.html; do
   if [ ! -s "$WWW_DIR/$f" ]; then echo "ERROR: www/$f missing or empty" >&2; fail=1; fi
 done
 if ! head -c 100 "$WWW_DIR/courses-light.js" | grep -q "window.__LIGHT"; then
@@ -48,6 +57,18 @@ fi
 records=$(grep -o '"code":' "$WWW_DIR/courses-light.js" | wc -l)
 if [ "$records" -lt 1000 ]; then
   echo "ERROR: www/courses-light.js has only $records course records (expected ~8540)" >&2; fail=1
+fi
+for n in 1 2 3 4 5 6; do
+  if ! head -c 100 "$WWW_DIR/courses-rich-$n.js" | grep -q "window.__RC$n"; then
+    echo "ERROR: www/courses-rich-$n.js does not start with window.__RC$n — wrong file?" >&2; fail=1
+  fi
+  rrecords=$(grep -o '"code":' "$WWW_DIR/courses-rich-$n.js" | wc -l)
+  if [ "$rrecords" -lt 1000 ]; then
+    echo "ERROR: www/courses-rich-$n.js has only $rrecords course records (expected ~1423)" >&2; fail=1
+  fi
+done
+if ! head -c 100 "$WWW_DIR/plan-meta.js" | grep -q "window.__PLANMETA"; then
+  echo "ERROR: www/plan-meta.js does not start with window.__PLANMETA — wrong file?" >&2; fail=1
 fi
 [ "$fail" -ne 0 ] && exit 1
 echo "data check OK: courses-light.js carries $records course records"
