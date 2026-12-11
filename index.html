@@ -3726,26 +3726,27 @@ html[data-appearance="light"] .pd-act-del{ background:#fbe0e4; color:#93303f; }
 .tk2-title{ font-size:27px; font-weight:800; margin:0; color:var(--app-ink); letter-spacing:.01em; }
 .tk2-count{ font-size:13px; color:var(--app-sub); }
 .tk2-count b{ color:var(--app-ink); font-size:15px; font-weight:800; }
-.tk2-month{ font-size:12.5px; font-weight:700; color:var(--app-sub); margin:14px 2px 2px; }
-.tk2-group{ display:flex; gap:10px; margin:0 0 12px; }
-.tk2-rail{ flex:0 0 44px; text-align:center; padding-top:13px; }
-.tk2-day{ display:block; font-size:24px; font-weight:800; line-height:1.15; color:var(--app-ink); }
-.tk2-wd{ display:block; font-size:12px; color:var(--app-sub); margin-top:1px; }
+.tk2-month{ font-size:12.5px; font-weight:700; color:var(--app-sub); letter-spacing:.04em; margin:16px 2px 6px; }
+.tk2-group{ display:flex; gap:10px; margin:0 0 14px; }
+.tk2-rail{ flex:0 0 42px; text-align:center; padding-top:10px; }
+.tk2-day{ display:block; font-size:24px; font-weight:800; line-height:1.1; color:var(--app-ink); }
+.tk2-wd{ display:block; font-size:12px; line-height:1.3; color:var(--app-sub); margin-top:2px; }
 .tk2-rail.today .tk2-day{ color:var(--claret); }
 .tk2-rail.today .tk2-wd{ color:var(--claret); font-weight:700; }
 .tk2-card{ flex:1 1 auto; min-width:0; background:var(--app-card); border:1px solid var(--app-line); border-radius:18px; overflow:hidden; }
-#task-list .task-row.tk2-row{ background:transparent; border:0; border-radius:0; box-shadow:none; margin:0; padding:13px 14px; display:flex; align-items:center; gap:10px; flex-wrap:nowrap; }
+#task-list .task-row.tk2-row{ background:transparent; border:0; border-radius:0; box-shadow:none; margin:0; padding:12px 14px; display:flex; align-items:center; gap:12px; flex-wrap:nowrap; }
 #task-list .tk2-expired .task-row.tk2-row{ flex-wrap:wrap; }
 #task-list .tk2-card .task-row.tk2-row + .task-row.tk2-row{ border-top:1px solid var(--app-line); }
-.tk2-main{ display:flex; align-items:flex-end; justify-content:space-between; gap:10px; }
-.tk2-texts{ min-width:0; display:block; }
-.tk2-name{ font-size:16px; font-weight:700; display:block; }
-.tk2-course{ display:block; font-size:13px; color:var(--app-sub); margin-top:2px; }
-.tk2-memo{ display:block; font-size:12px; color:var(--app-sub); margin-top:2px; }
-.tk2-orig{ display:block; font-size:12px; color:#c22f47; margin-top:2px; }
-.tk2-meta{ flex:0 0 auto; text-align:right; display:block; }
-.tk2-time{ display:block; font-size:13px; color:var(--app-sub); font-variant-numeric:tabular-nums; }
-.tk2-meta .task-remain{ display:block; margin-top:2px; font-size:12.5px; color:var(--app-sub); }
+.tk2-main{ display:flex; align-items:flex-start; justify-content:space-between; gap:12px; }
+.tk2-texts{ flex:1 1 auto; min-width:0; display:block; }
+.tk2-name{ font-size:16px; font-weight:700; line-height:1.4; display:inline; overflow-wrap:anywhere; }
+.tk2-course{ display:block; font-size:13px; line-height:1.45; color:var(--app-sub); margin-top:3px; overflow-wrap:anywhere; }
+.tk2-memo{ display:block; font-size:12px; line-height:1.5; color:var(--app-sub); margin-top:3px; overflow-wrap:anywhere; }
+.tk2-orig{ display:block; font-size:12px; line-height:1.5; color:#c22f47; margin-top:3px; }
+#task-list .task-bell{ display:flex; margin-top:4px; }
+.tk2-meta{ flex:0 0 auto; min-width:68px; text-align:right; display:block; padding-top:1px; }
+.tk2-time{ display:block; font-size:14px; font-weight:800; line-height:1.35; color:var(--app-sub); font-variant-numeric:tabular-nums; white-space:nowrap; }
+.tk2-meta .task-remain{ display:block; margin-top:3px; font-size:12.5px; line-height:1.35; color:var(--app-sub); font-variant-numeric:tabular-nums; white-space:nowrap; }
 .tk2-meta .task-remain.soon{ color:var(--claret); }
 .tk2-meta .task-remain.over{ color:#c22f47; }
 #task-list .task-check.tk2-check{ width:27px; height:27px; min-height:27px; border-width:1.5px; border-color:#C8C2B8; font-size:14px; color:#fff; }
@@ -5382,7 +5383,7 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
             <p class="task-sort-hint" id="task-sort-hint" hidden></p>
             <div id="task-list"></div>
             <button type="button" class="task-done-toggle" id="task-history-open">課題の履歴</button>
-            <style id="ical-import-css">.tk2-ical-badge{ display:inline-block; font-size:10px; font-weight:800; color:#fff; background:var(--claret); border-radius:6px; padding:2px 6px; margin-left:6px; vertical-align:2px; } #ical-card{ margin-top:14px; } #ical-card h3{ margin:0 0 6px; font-size:15px; } .ical-note{ font-size:12.5px; line-height:1.65; color:var(--app-sub); margin:6px 0; } #ical-url{ width:100%; box-sizing:border-box; padding:11px 12px; border:1.5px solid var(--app-line); border-radius:12px; font:inherit; font-size:13.5px; background:var(--app-card); color:var(--app-ink); margin:6px 0 10px; } .ical-acts{ display:flex; gap:8px; flex-wrap:wrap; } .ical-btn{ border:1.5px solid var(--app-line); background:none; color:var(--app-ink); border-radius:999px; padding:8px 16px; font:inherit; font-size:13px; font-weight:700; cursor:pointer; } .ical-btn.primary{ background:var(--claret); border-color:var(--claret); color:#fff; } .ical-btn.danger{ color:var(--claret); border-color:var(--claret); } .ical-status{ font-size:12.5px; line-height:1.6; color:var(--app-ink); margin:10px 0 2px; min-height:1.2em; } #ical-lms-link{ text-decoration:none; display:inline-block; } #ical-help{ margin-top:8px; } #ical-help summary{ font-size:12.5px; font-weight:700; color:var(--app-sub); cursor:pointer; padding:4px 0; } #ical-card.ical-linked .ical-intro, #ical-card.ical-linked #ical-url, #ical-card.ical-linked #ical-save, #ical-card.ical-linked #ical-help{ display:none; } #ical-card.ical-linked .ical-btn{ padding:5px 12px; font-size:12px; }</style>
+            <style id="ical-import-css">.tk2-ical-badge{ display:inline-block; font-size:10px; font-weight:800; color:#fff; background:var(--claret); border-radius:6px; padding:2px 6px; margin-left:6px; vertical-align:2px; } #ical-card{ margin-top:14px; } #ical-card h3{ margin:0 0 6px; font-size:15px; } .ical-note{ font-size:12.5px; line-height:1.65; color:var(--app-sub); margin:6px 0; } #ical-url{ width:100%; box-sizing:border-box; padding:11px 12px; border:1.5px solid var(--app-line); border-radius:12px; font:inherit; font-size:13.5px; background:var(--app-card); color:var(--app-ink); margin:6px 0 10px; } .ical-acts{ display:flex; gap:8px; flex-wrap:wrap; } .ical-btn{ border:1.5px solid var(--app-line); background:none; color:var(--app-ink); border-radius:999px; padding:8px 16px; font:inherit; font-size:13px; font-weight:700; cursor:pointer; } .ical-btn.primary{ background:var(--claret); border-color:var(--claret); color:#fff; } .ical-btn.danger{ color:var(--claret); border-color:var(--claret); } .ical-status{ font-size:12.5px; line-height:1.6; color:var(--app-ink); margin:10px 0 2px; } .ical-status:empty{ display:none; } #ical-lms-link{ text-decoration:none; display:inline-block; } #ical-help{ margin-top:8px; } #ical-help summary{ font-size:12.5px; font-weight:700; color:var(--app-sub); cursor:pointer; padding:4px 0; } #ical-card.ical-linked .ical-intro, #ical-card.ical-linked #ical-url, #ical-card.ical-linked #ical-save, #ical-card.ical-linked #ical-help{ display:none; } #ical-card.ical-linked .ical-btn{ padding:5px 12px; font-size:12px; }</style>
             <div class="acard" id="ical-card">
               <h3>カレンダー連携（課題の自動取込）</h3>
               <p class="ical-note ical-intro">YeStudyのカレンダーURLを貼ると、課題の締切が自動でこの一覧に入ります。</p>
@@ -5405,15 +5406,15 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
 .trem-card{ margin:12px 2px 12px; border:1px solid #e7e1ea; border-radius:14px; background:var(--card,#fff); padding:12px 14px; }
 .trem-row{ display:flex; align-items:center; gap:10px; font-size:13.5px; font-weight:700; color:var(--app-ink,#333); }
 .trem-row .sw{ margin-left:auto; }
-.trem-sub{ display:block; font-size:11.5px; font-weight:600; color:var(--app-sub,#888); margin-top:2px; }
 .trem-note{ font-size:11.5px; color:#999; line-height:1.6; margin:8px 0 0; }
+.trem-note:empty{ display:none; }
 </style>
             <div class="trem-card" id="trem-card">
               <div class="trem-row">
-                <span>締切リマインド<span class="trem-sub">すべての課題を、締切の前日と当日に通知します</span></span>
+                <span>締切リマインド</span>
                 <span class="sw"><button type="button" class="switch" id="trem-switch" role="switch" aria-checked="false" aria-label="締切リマインド"></button></span>
               </div>
-              <p class="trem-note" id="trem-note">通知はこの端末の中だけで予約されます（サーバーへの送信はありません）。アプリ版でのみ届きます。</p>
+              <p class="trem-note" id="trem-note"></p>
             </div>
             
           </div>
@@ -12325,14 +12326,14 @@ window.__whenCoursesReady = function(cb){
          中でのみ通知許可を求め、拒否されたら ON にせず理由を注記する。
          Web（プラグイン無し）では端末内予約が動かないため、設定の保存
          だけ行い、届くのはアプリ版のみであることを注記で伝える。 */
-      var TASK_REMIND_NOTE_DEFAULT = "通知はこの端末の中だけで予約されます（サーバーへの送信はありません）。アプリ版でのみ届きます。";
+      var TASK_REMIND_NOTE_DEFAULT = ""; /* master39: 説明文は出さない。許可拒否時の注記だけ表示する */
       function taskRemindSyncUi(){
         var sw = document.getElementById("trem-switch");
         if (sw) sw.setAttribute("aria-checked", taskRemindAllOn() ? "true" : "false");
       }
       function taskRemindNote(msg){
         var el = document.getElementById("trem-note");
-        if (el && msg) el.textContent = msg;
+        if (el) el.textContent = msg || "";
       }
       (function(){
         var sw = document.getElementById("trem-switch");
@@ -15455,15 +15456,10 @@ window.__whenCoursesReady = function(cb){
         if (el) el.textContent = msg;
       }
       function icalSyncCard(){
+        /* master39: 連携状態のステータス文は表示しない（課題タブ整理）。
+           URL欄の同期だけ行う。エラー文は従来どおり icalSetStatus で出す。 */
         var inp = document.getElementById("ical-url");
         if (inp && document.activeElement !== inp) inp.value = icalGetUrl();
-        var last = icalGetLast();
-        if (last && last.at){
-          var d = new Date(last.at);
-          icalSetStatus("連携中・最終更新：" + (d.getMonth() + 1) + "月" + d.getDate() + "日 " + pad2(d.getHours()) + ":" + pad2(d.getMinutes()) + "（" + last.count + "件の締切を取り込み中）");
-        } else if (icalGetUrl()){
-          icalSetStatus("連携中（起動時と課題タブを開いたときに自動で再取得されます）");
-        }
       }
       function icalCardMode(){
         /* master24: 連携済み（URL保存済み）のときはカードをコンパクト表示に
@@ -15636,8 +15632,8 @@ window.__whenCoursesReady = function(cb){
           if (!list){ icalNoteAttempt(); if (!silent) icalSetStatus("カレンダーデータ（.ics）として読み取れませんでした。エクスポートURLかどうか確認してください。"); return false; }
           var n = icalApplyEvents(list);
           icalSetLast({ at: Date.now(), count: n, att: Date.now() });
-          if (!silent) icalSetStatus("取り込みました：" + n + "件の締切を課題に追加しました（" + (new Date().getMonth() + 1) + "月" + new Date().getDate() + "日時点）。");
-          if (manual && typeof toast === "function") toast("カレンダーから " + n + " 件の締切を取り込みました。");
+          /* master39: 取り込み完了の文は出さない（無音。取得中の表示だけ消す） */
+          if (!silent) icalSetStatus("");
           return true;
         }).catch(function(err){
           icalNoteAttempt();
