@@ -6907,13 +6907,6 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
             <div class="set-group">
               <button type="button" class="set-row" id="me-feedback-open"><span class="set-lb">運営への連絡・要望</span><span class="set-chev">›</span></button>
             </div>
-            <div class="set-glabel">診断</div>
-            <div class="set-group" style="padding:12px 16px">
-              <details id="boot-diag-details">
-                <summary style="font-size:13.5px;font-weight:700;cursor:pointer">起動診断（直近の起動の内訳）</summary>
-                <pre id="boot-diag-body" style="margin:10px 0 2px;font-size:11.5px;line-height:1.7;white-space:pre-wrap;word-break:break-all;color:var(--app-sub)">まだ記録がありません</pre>
-              </details>
-            </div>
             <div class="set-glabel">大学</div>
             <div class="set-group">
               <button type="button" class="set-row" data-set-open="sheet-set-sys"><span class="set-lb">大学のシステム</span><span class="set-chev">›</span></button>
@@ -32652,49 +32645,15 @@ window.__catChip = function(c){
 </style>
 <script id="boot-diag-js">
 /* 起動計測（2026-12-10 master34・Sophia #375 移植）：計測レコードの保存
-   フォールバックと、マイページ「起動診断」への読み出し表示。計測本体は
-   head の boot-diag-core。ここが壊れても本体には影響しない。表示するのは
-   最新1回分の記録（master33 の「前回」表示からの変更点：保存は
-   splashHide/pull/load/6秒タイマーのいずれか早い方で行い、ユーザーが
-   マイページを開く頃には今回起動分が入っている）。 */
+   フォールバックのみ。計測本体は head の boot-diag-core。ここが壊れても
+   本体には影響しない。master37（2026-12-11 ユーザー訂正）：診断の表示は
+   運営含め全ユーザーで完全撤去（スロット・挿入コード・ラベルとも無し）。
+   計測と保存（__bootMark／__bootDiagSave／localStorage レコード）は
+   背景で従来どおり継続する。 */
 (function(){
   try {
     window.addEventListener("load", function(){ if (window.__bootDiagSave) window.__bootDiagSave(); });
     setTimeout(function(){ if (window.__bootDiagSave) window.__bootDiagSave(); }, 6000);
-    var CHAIN = [ ["head","head到達"], ["gate","スプラッシュ判定開始"], ["snap","スナップショット表示"], ["preLight","科目データ読込開始"], ["light","科目データ評価完了"], ["firstRender","初回時間割描画"], ["bootDone","起動処理ひと通り完了"] ];
-    var ASYNC = [ ["splashHide","スプラッシュ消去"], ["auth","ログイン状態確定"], ["pull","クラウド同期完了"] ];
-    var SNAP_JA = { hit: "表示", stale: "古い週のため破棄", "version-mismatch": "版数不一致のため破棄", invalid: "無効", nosession: "なし・未ログイン", absent: "なし", unknown: "不明" };
-    function render(){
-      var pre = document.getElementById("boot-diag-body");
-      if (!pre) return;
-      var rec = null;
-      try { rec = JSON.parse(localStorage.getItem("komazawa-mikata-bootlog-v1") || "null"); } catch (e) {}
-      if (!rec || !rec.marks) { pre.textContent = "まだ記録がありません"; return; }
-      var lines = [];
-      lines.push("記録日時: " + (rec.at || "-"));
-      lines.push("環境: " + (rec.native ? "アプリ" : "ブラウザ"));
-      var s = rec.snap || {};
-      lines.push("スナップショット: " + (SNAP_JA[s.state] || (s.state || "-")) + (s.weekMon ? "（週 " + s.weekMon + "）" : "") + (s.codes != null ? " " + s.codes + "コマ" : ""));
-      if (rec.cells != null) lines.push("科目セル: " + rec.cells + " 件");
-      var prev = null;
-      CHAIN.forEach(function(pair){
-        var v = rec.marks[pair[0]];
-        if (v == null) { lines.push(pair[1] + ": —"); return; }
-        var d = (prev == null) ? "" : "（前段から +" + (v - prev) + "ms）";
-        lines.push(pair[1] + ": " + v + "ms" + d);
-        prev = v;
-      });
-      ASYNC.forEach(function(pair){
-        var v = rec.marks[pair[0]];
-        lines.push(pair[1] + ": " + (v == null ? "—" : v + "ms"));
-      });
-      if (rec.nav) lines.push("参考: 応答完了 " + rec.nav.respEnd + "ms / DOM構築 " + rec.nav.domCont + "ms / 読込完了 " + rec.nav.loadEnd + "ms");
-      lines.push("※アプリ起動〜WebView開始までの時間は含まれません");
-      pre.textContent = lines.join("\n");
-    }
-    var det = document.getElementById("boot-diag-details");
-    if (det) det.addEventListener("toggle", render);
-    if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", render); else render();
   } catch (e) {}
 })();
 </script>
