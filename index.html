@@ -8301,6 +8301,7 @@ window.__whenCoursesReady = function(cb){
            renderTT が何も描かない（旧状態・placedRecs 無しの起動で
            発生。harness-m32 phase1 で確認）。再描画の前に捨てる。 */
         __bySlotCode = null;
+        try { __buildSearchIndex(); } catch (e) {} /* master35: 検索文字列を事前計算 */
         try { renderTT(); } catch (e) {}
         try { renderNextStrip(); } catch (e) {}
         try { renderFacFilter(); } catch (e) {}
@@ -9367,6 +9368,33 @@ window.__whenCoursesReady = function(cb){
         if (pan) pan.addEventListener("dblclick", function(){ mapZoom = mapZoom > 1.5 ? 1 : 2.2; applyMapZoom(); });
       })();
 
+      /* master35: 科目検索の入力遅延対策（シラバス検索／授業追加検索）。
+         従来は1打鍵ごとに全科目を走査して検索文字列を作り直し、一致した
+         全件（空クエリで4,229件・DOM約5.2万ノード）を同期描画していた。
+         対策は3点：①入力のデバウンス100ms（下のリスナー側）、②描画上限
+         60件＋「さらに表示」で200件ずつ追加（全件到達可能）、③検索文字列
+         の事前計算（カタログ統合時に1回。customTitle が変わった科目だけ
+         作り直す）。並び順・項目の見た目・タップ動作は従来どおり。 */
+      var __SEARCH_CAP = 60, __SEARCH_MORE = 200, __SEARCH_DEBOUNCE_MS = 100;
+      var __hayCache = (typeof WeakMap === "function") ? new WeakMap() : null;
+      function __searchHay(c){
+        var ct = c.customTitle || "";
+        if (__hayCache){ var e = __hayCache.get(c); if (e && e.ct === ct) return e.hay; }
+        var hay = (c.title+" "+ct+" "+c.en+" "+c.teacher+" "+c.code+" "+c.fac).toLowerCase();
+        if (__hayCache) __hayCache.set(c, { ct: ct, hay: hay });
+        return hay;
+      }
+      function __buildSearchIndex(){ COURSES.forEach(function(c){ __searchHay(c); }); }
+      function __debounceSearch(fn){
+        var t = null;
+        return function(){ if (t) clearTimeout(t); t = setTimeout(function(){ t = null; fn(); }, __SEARCH_DEBOUNCE_MS); };
+      }
+      var __sylShowN = __SEARCH_CAP, __sylShowKey = null;
+      var __addShowN = __SEARCH_CAP, __addShowKey = null;
+      function __moreBtnHtml(id, rest){
+        return '<button type="button" id="'+id+'" style="display:block;width:100%;margin:10px 0;padding:12px;border:1px solid var(--app-line);border-radius:14px;background:var(--app-card);color:var(--app-ink);font:inherit;font-weight:700;cursor:pointer">さらに表示（残り'+rest+'件）</button>';
+      }
+
       /* ---------- add a course by tapping an empty slot (Part2: no "+" anywhere) ---------- */
       var addSlot = null; /* {day, period} period 7 = on-demand row */
       function openAddSheet(di, pn){
@@ -9377,6 +9405,7 @@ window.__whenCoursesReady = function(cb){
         if (note) note.innerHTML = (pn === 7)
           ? '<b>'+DAYS[di]+'曜・オンデマンド</b> のマスに追加する科目を選んでください。'
           : '<b>'+DAYS[di]+'曜'+pn+'限</b>（'+PERIODS[pn-1].s+'–'+PERIODS[pn-1].e+'）のマスに追加する科目を選んでください。';
+        __addShowKey = null; /* master35: シートを開くたび描画上限をリセット */
         renderAddList();
         document.getElementById("sheet-add").classList.add("on");
         var sc = document.querySelector("#sheet-add .screen");
@@ -9392,7 +9421,9 @@ window.__whenCoursesReady = function(cb){
         }
         renderAddCatFilter();
         var q = ((document.getElementById("add-q") || {}).value || "").toLowerCase();
-        var cands = COURSES.filter(function(c){ return !coursePlaced(c.code) && c.term === TT_TERM && c.day === addSlot.day && c.period === addSlot.period; });
+        var __placedCodes = {}; /* master35: 配置済みコード集合を1回だけ作る（従来は全科目×coursePlaced走査） */
+        for (var __pk in PLACED){ if (PLACED[__pk]) __placedCodes[__pk.split("|")[0]] = true; }
+        var cands = COURSES.filter(function(c){ return !__placedCodes[c.code] && c.term === TT_TERM && c.day === addSlot.day && c.period === addSlot.period; });
         if (addCatFilter !== "すべて" && window.__courseCat) cands = cands.filter(function(c){ var k = window.__courseCat(c); return k && k.key === addCatFilter; });
         cands.sort(function(a, b){
           var am = (a.day === addSlot.day && a.period === addSlot.period) ? 0 : 1;
@@ -9405,10 +9436,12 @@ window.__whenCoursesReady = function(cb){
           cands = cands.filter(function(c){ if (seenCd[c.code]) return false; seenCd[c.code] = true; return true; });
         }
         var list = cands.filter(function(c){
-          var hay = (c.title+" "+(c.customTitle||"")+" "+c.en+" "+c.teacher+" "+c.code+" "+c.fac).toLowerCase();
-          return !q || hay.indexOf(q) >= 0;
+          return !q || __searchHay(c).indexOf(q) >= 0;
         });
-        box.innerHTML = list.length ? list.map(function(c){
+        var __akey = q+"|"+addCatFilter+"|"+addSlot.day+"|"+addSlot.period+"|"+TT_TERM;
+        if (__akey !== __addShowKey){ __addShowKey = __akey; __addShowN = __SEARCH_CAP; }
+        var __ashown = list.slice(0, __addShowN);
+        box.innerHTML = list.length ? __ashown.map(function(c){
           var fit = (c.day === addSlot.day && c.period === addSlot.period);
           return '<div class="syl-item syl-card" data-add-open="'+c.code+'" data-day="'+c.day+'" data-period="'+c.period+'" role="button" tabindex="0"><span class="syl-main"><span class="t">'+esc(dispTitle(c))+(window.__catChip?window.__catChip(c):'')+'</span>' +
             '<span class="m">' + (c.odVirtual ? '<span>オンデマンド（曜日・時限なし）</span>' : '<span>元の曜限：'+slotText(c)+'</span>') + '<span>'+esc(c.room)+'</span><span>'+esc(c.teacher.split("（")[0])+'</span><span>'+c.credits+'単位</span>' +
@@ -9416,13 +9449,15 @@ window.__whenCoursesReady = function(cb){
             (c.lottery ? '<span class="badge b-lot">抽選</span>' : "") +
             (c.odVirtual ? '<span class="badge b-od">オンデマンド</span>' : "") +
             '</span></span><button type="button" class="syl-add" data-add-plus="'+c.code+'" aria-label="時間割に追加"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button></div>';
-        }).join("") : (addCatFilter !== "すべて" ? '<p class="src-note">この区分の科目は、このコマにはありません。上の「すべて」を選ぶと、他の区分も見られます。</p>' : (q ? '<p class="src-note">検索した言葉に合う科目は、このコマにはありません。</p>' : '<p class="src-note">このコマに追加できる科目はありません。</p>'));
+        }).join("") + (list.length > __ashown.length ? __moreBtnHtml("add-more", list.length - __ashown.length) : "") : (addCatFilter !== "すべて" ? '<p class="src-note">この区分の科目は、このコマにはありません。上の「すべて」を選ぶと、他の区分も見られます。</p>' : (q ? '<p class="src-note">検索した言葉に合う科目は、このコマにはありません。</p>' : '<p class="src-note">このコマに追加できる科目はありません。</p>'));
         box.querySelectorAll("[data-add-open]").forEach(function(el){
           el.addEventListener("click", function(){ openCourse(el.getAttribute("data-add-open"), +el.getAttribute("data-day"), +el.getAttribute("data-period")); });
         });
         box.querySelectorAll("[data-add-plus]").forEach(function(el){
           el.addEventListener("click", function(e){ e.stopPropagation(); placeCourse(el.getAttribute("data-add-plus")); });
         });
+        var __amb = document.getElementById("add-more");
+        if (__amb) __amb.addEventListener("click", function(){ __addShowN += __SEARCH_MORE; renderAddList(); });
       }
       function placeCourse(code){
         var c = null;
@@ -10704,13 +10739,16 @@ window.__whenCoursesReady = function(cb){
         if (__av !== __catFilterAvail){ __catFilterAvail = __av; renderCatFilter(); }
         var q = (document.getElementById("syl-q").value || "").toLowerCase();
         var list = COURSES.filter(function(c){
-          var okF = facFilter==="すべて" || c.fac.indexOf(facFilter)===0;
-          var okC = catFilter==="すべて" || (window.__courseCat && (window.__courseCat(c) || {}).key === catFilter);
-          var hay = (c.title+" "+(c.customTitle||"")+" "+c.en+" "+c.teacher+" "+c.code+" "+c.fac).toLowerCase();
-          return okF && okC && !c.odVirtual && c.term === TT_TERM && (!q || hay.indexOf(q)>=0);
+          if (c.odVirtual || c.term !== TT_TERM) return false;
+          if (facFilter!=="すべて" && c.fac.indexOf(facFilter)!==0) return false;
+          if (catFilter!=="すべて" && !(window.__courseCat && (window.__courseCat(c) || {}).key === catFilter)) return false;
+          return !q || __searchHay(c).indexOf(q)>=0;
         });
         list.sort(function(a, b){ return ((a.fac || "").indexOf("スクーリング") >= 0 ? 1 : 0) - ((b.fac || "").indexOf("スクーリング") >= 0 ? 1 : 0); }); /*KOMAZAWA-MOCK-SCHOOLING-LAST*/
-        document.getElementById("syl-list").innerHTML = list.length ? list.map(function(c){
+        var __skey = q+"|"+facFilter+"|"+catFilter+"|"+TT_TERM;
+        if (__skey !== __sylShowKey){ __sylShowKey = __skey; __sylShowN = __SEARCH_CAP; }
+        var __sshown = list.slice(0, __sylShowN);
+        document.getElementById("syl-list").innerHTML = list.length ? __sshown.map(function(c){
           var added = coursePlaced(c.code);
           var addBtn = added
             ? '<button type="button" class="syl-add is-added" data-syl-add="'+c.code+'" data-day="'+c.day+'" data-period="'+c.period+'" aria-label="'+esc(dispTitle(c))+'は時間割に追加済みです"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 12.5l5 5L19.5 7"/></svg></button>'
@@ -10721,7 +10759,7 @@ window.__whenCoursesReady = function(cb){
             (isOnDemandRec(c)?'<span class="badge b-od">オンデマンド</span>':"") +
             (added?'<span class="badge b-lot">時間割に追加済み</span>':"") +
             '</span></span>' + addBtn + '</div>';
-        }).join("") : '<p class="src-note">該当する科目がありません。</p>';
+        }).join("") + (list.length > __sshown.length ? __moreBtnHtml("syl-more", list.length - __sshown.length) : "") : '<p class="src-note">該当する科目がありません。</p>';
         document.querySelectorAll("#syl-list [data-open]").forEach(function(el){
           el.addEventListener("click", function(){ openCourse(el.getAttribute("data-open"), +el.getAttribute("data-day"), +el.getAttribute("data-period")); });
           el.addEventListener("keydown", function(e){
@@ -10732,6 +10770,8 @@ window.__whenCoursesReady = function(cb){
         document.querySelectorAll("#syl-list [data-syl-add]").forEach(function(el){
           el.addEventListener("click", function(e){ e.stopPropagation(); addFromSyl(el.getAttribute("data-syl-add"), +el.getAttribute("data-day"), +el.getAttribute("data-period")); });
         });
+        var __smb = document.getElementById("syl-more");
+        if (__smb) __smb.addEventListener("click", function(){ __sylShowN += __SEARCH_MORE; renderSyl(); });
       }
 
       /* ---------- timeline ---------- */
@@ -16303,9 +16343,9 @@ window.__whenCoursesReady = function(cb){
       document.getElementById("cal-fukasawa").addEventListener("click", function(){ setCalCampus(true); });
       var calIchigayaBtn = document.getElementById("cal-komazawa");
       if (calIchigayaBtn) calIchigayaBtn.addEventListener("click", function(){ setCalCampus(false); });
-      document.getElementById("syl-q").addEventListener("input", renderSyl);
+      document.getElementById("syl-q").addEventListener("input", __debounceSearch(renderSyl)); /* master35: 100msデバウンス */
       var addQ = document.getElementById("add-q");
-      if (addQ) addQ.addEventListener("input", renderAddList);
+      if (addQ) addQ.addEventListener("input", __debounceSearch(renderAddList)); /* master35: 100msデバウンス */
       initGeo();
 
       /* ===== secretary patch: full local persistence (2026-11-23) ===== */
