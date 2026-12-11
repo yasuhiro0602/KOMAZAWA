@@ -30,6 +30,17 @@ const config: CapacitorConfig = {
     // share one auth state. master10 already contains the native login stack
     // (initializeAuth + browserLocalPersistence + native Google/Apple path,
     // ported in master2).
+    // Splash hold (master38, 2026-12-11): keep the native launch
+    // illustration up until the web timetable has painted, then the web
+    // releases it (SplashScreen.hide, fadeOutDuration 0). Without the
+    // plugin iOS dropped the illustration before first web paint and
+    // the purple WebView underlay showed as a solid frame
+    // (illustration -> solid purple -> timetable, real-device report).
+    SplashScreen: {
+      launchAutoHide: false,
+      backgroundColor: '#462B73',
+      showSpinner: false,
+    },
     FirebaseAuthentication: {
       skipNativeAuth: true,
       providers: ['google.com', 'apple.com'],

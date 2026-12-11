@@ -3937,6 +3937,70 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
   }catch(e){}
 })();
 </script>
+<style id="cellfit-fix">
+/* cellfit-fix v2 (2026-12-06): 段階フォント有効化＋科目名を一回り大きく＋帯・余白を詰めて授業セルを縦に広げる */
+#tt-grid .cell.course .cn{ font-size:11.9px !important; line-height:1.24 !important; }
+#tt-grid .cell.course .cn.f-m{ font-size:11.4px !important; line-height:1.25 !important; }
+#tt-grid .cell.course .cn.f-s{ font-size:10.4px !important; line-height:1.24 !important; letter-spacing:-.02em; }
+#view-tt .tt{ grid-template-rows:21px 1fr 1fr 17px 1fr 1fr 1fr 1fr minmax(72px,.72fr) !important; gap:2px !important; }
+#view-tt .next-strip{ padding-top:5px !important; padding-bottom:5px !important; margin-bottom:4px !important; }
+#view-tt{ padding-top:0px !important; }
+/* master38: next-strip はスナップショット描画時点で空（高さ12px）で、
+   起動描画で1行分（12.8px x 1.65 + padding/border 12px）に育ち、
+   グリッドを押し下げて縮めていた。充填後の高さを予約し、空→充填で
+   グリッドが動かないようにする。 */
+#view-tt .next-strip{ min-height:calc(12.8px * 1.65 + 12px); }
+</style>
+<style id="ttfill-fix">
+/* ttfill-fix (2026-12-07): 時間割グリッドとタブバーの間のデッドスペースを消す。
+   Cause: the grid's height came from a JS snapshot (#fitgrid-js sets an
+   inline height = screen bottom minus grid top at boot / on resize /
+   on #view-tt mutations). Any geometry change that fires none of those
+   leaves a stale short height, so the grid ends well above the tab bar
+   while the screen below it stays empty (user report 2026-12-07 01:35).
+   Fix: size the grid by layout, not by snapshot. The top chrome
+   (appbar / banner / next-strip / dash), the grid AND the credits bar
+   live in .tt-fill, a flex column one screen + one credits-bar tall;
+   the grid is flex:1, so it always stretches to the screen's bottom
+   edge (8px above the tab bar) on every reflow, with no JS timing
+   involved. The credits bar stays after the grid, i.e. just below the
+   fold exactly as before (scroll to see it) — keeping it inside the
+   wrapper is what guarantees it can never overlap the grid: on short
+   screens the grid's min-height floor makes it overflow the wrapper,
+   and the credits bar follows the grid (not the wrapper), so the
+   オンデマ row is never covered by the credits card.
+   .tt-fill height is calc(100% + 110px): 100% is #view-tt's content
+   height (screen minus 2px top + 20px bottom .screen padding); +110px
+   is the 20px bottom padding plus the credits bar (66px + 12px + 12px
+   margins), so the wrapper's bottom edge lands one credits-bar below
+   the screen's bottom edge and the grid's bottom edge lands on it.
+   #fitgrid-js is left in place as a fallback for engines where % heights
+   do not resolve: a stale inline height is harmless now, because
+   flex-grow/shrink correct it (harness-verified 2026-12-07: stale 300px
+   and 900px inline heights both render at the exact fill height).
+   Rows/cells/times/オンデマ行 untouched; the tab bar is untouched.
+   Wide-screen max-height caps (780/820px) and the short-screen
+   min-heights still apply, as before. */
+#view-tt .tt-fill{ display:flex; flex-direction:column; height:calc(100% + 110px); }
+#view-tt .tt-fill .appbar, #view-tt .tt-fill #announce-banner,
+#view-tt .tt-fill .next-strip, #view-tt .tt-fill .tt-dash,
+#view-tt .tt-fill .credits-bar{ flex:0 0 auto; }
+#view-tt .tt-fill .tt{ flex:1 1 auto; height:auto; }
+</style>
+<style id="weeklabel-fix">
+/* weeklabel-fix (2026-12-07): 「今週は第何週か」を時間割上部に常時表示する。
+   The timetable appbar only showed the semester name, so the current week
+   number (counted by curWeekFor from the term's first class day) was
+   invisible (user report 2026-12-07 17:11). renderTT() fills #tt-weekbar
+   with a claret pill (第N週) + this week's Mon–Sat dates, using the same
+   TERM_STARTS / curWeekFor model the course detail already uses.
+   The bar lives in .tt-fill, so it must be a fixed-height flex child,
+   exactly like the appbar / next-strip / dash blocks. */
+#view-tt .tt-fill .tt-weekbar{ flex:0 0 auto; display:flex; align-items:center; gap:8px; padding:0 2px 7px; }
+#view-tt .tt-weekbar[hidden]{ display:none; }
+#view-tt .tt-week-pill{ background:var(--claret); color:#fff; font-size:12px; font-weight:900; border-radius:999px; padding:2.5px 10px; letter-spacing:.02em; }
+#view-tt .tt-week-dates{ font-size:12px; font-weight:700; color:var(--app-sub); }
+</style>
     <style id="drawer-vscroll-fix">.drawer{ overflow-y:auto; touch-action:pan-y; }</style>
 </head>
   <body>
@@ -3955,9 +4019,42 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
       var __nativeSplash = false;
       try { __nativeSplash = !!(window.Capacitor && typeof window.Capacitor.isNativePlatform === "function" && window.Capacitor.isNativePlatform()); } catch (e) {}
       if (__nativeSplash && el){ if (el.parentNode) el.parentNode.removeChild(el); el = null; }
+      /* master38-nopurple: ネイティブ起動絵（@capacitor/splash-screen,
+         launchAutoHide:false で保持）を、時間割が描画されるまで外さない。
+         従来はプラグインが無く、LaunchScreen のイラストが消えた直後、
+         Web コンテンツの初回描画までの間 WebView の素地 #462B73 が
+         全画面に見えていた（絵→真紫→時間割。実機報告 2026-12-11）。
+         解除は __splashDone（スナップショット描画／起動描画の完了通知）
+         を受けて二重 rAF の後（保持層の下で時間割フレームが1枚提示
+         されてから）フェード無しで行う。Web スプラッシュの最小表示
+         800ms はネイティブでは適用しない。プラグイン不在（Web／旧
+         ビルド）は無言 no-op で従来どおり。rAF が止まっても 600ms、
+         何があっても既存の load／4s 強制解除で外し、閉じ込めない。 */
+      var __nativeHidden = false;
+      function __hideNativeSplash(){
+        if (__nativeHidden) return; __nativeHidden = true;
+        try {
+          var cap = window.Capacitor;
+          var ss = cap && cap.Plugins && cap.Plugins.SplashScreen;
+          if (ss && ss.hide) {
+            var p = ss.hide({ fadeOutDuration: 0 });
+            if (p && p.catch) p.catch(function(){});
+          }
+        } catch (e) {}
+      }
+      function __releaseNativeSplash(){
+        if (__nativeHidden) return;
+        try {
+          requestAnimationFrame(function(){
+            requestAnimationFrame(__hideNativeSplash);
+          });
+          setTimeout(__hideNativeSplash, 600);
+        } catch (e) { __hideNativeSplash(); }
+      }
       var t0 = Date.now(), gone = false, timer = null;
       function hide(){
         try { if (window.__bootMark) window.__bootMark("splashHide"); } catch (e) {}
+        if (__nativeSplash) __releaseNativeSplash();
         if (gone) return; gone = true;
         if (timer){ clearTimeout(timer); timer = null; }
         if (!el) return;
@@ -3966,7 +4063,7 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
       }
       function dismiss(waitMin){
         if (gone) return;
-        var rest = waitMin ? 800 - (Date.now() - t0) : 0;
+        var rest = (waitMin && !__nativeSplash) ? 800 - (Date.now() - t0) : 0;
         if (rest <= 0) hide();
         else if (!timer) timer = setTimeout(hide, rest);
       }
@@ -32581,67 +32678,8 @@ window.__catChip = function(c){
 })();
 </script>
 
-<style id="cellfit-fix">
-/* cellfit-fix v2 (2026-12-06): 段階フォント有効化＋科目名を一回り大きく＋帯・余白を詰めて授業セルを縦に広げる */
-#tt-grid .cell.course .cn{ font-size:11.9px !important; line-height:1.24 !important; }
-#tt-grid .cell.course .cn.f-m{ font-size:11.4px !important; line-height:1.25 !important; }
-#tt-grid .cell.course .cn.f-s{ font-size:10.4px !important; line-height:1.24 !important; letter-spacing:-.02em; }
-#view-tt .tt{ grid-template-rows:21px 1fr 1fr 17px 1fr 1fr 1fr 1fr minmax(72px,.72fr) !important; gap:2px !important; }
-#view-tt .next-strip{ padding-top:5px !important; padding-bottom:5px !important; margin-bottom:4px !important; }
-#view-tt{ padding-top:0px !important; }
-</style>
 <style id="attmodel-fix">
       #sheet-course .plan li.plan-note{ color:var(--app-sub); cursor:default; }
-</style>
-<style id="ttfill-fix">
-/* ttfill-fix (2026-12-07): 時間割グリッドとタブバーの間のデッドスペースを消す。
-   Cause: the grid's height came from a JS snapshot (#fitgrid-js sets an
-   inline height = screen bottom minus grid top at boot / on resize /
-   on #view-tt mutations). Any geometry change that fires none of those
-   leaves a stale short height, so the grid ends well above the tab bar
-   while the screen below it stays empty (user report 2026-12-07 01:35).
-   Fix: size the grid by layout, not by snapshot. The top chrome
-   (appbar / banner / next-strip / dash), the grid AND the credits bar
-   live in .tt-fill, a flex column one screen + one credits-bar tall;
-   the grid is flex:1, so it always stretches to the screen's bottom
-   edge (8px above the tab bar) on every reflow, with no JS timing
-   involved. The credits bar stays after the grid, i.e. just below the
-   fold exactly as before (scroll to see it) — keeping it inside the
-   wrapper is what guarantees it can never overlap the grid: on short
-   screens the grid's min-height floor makes it overflow the wrapper,
-   and the credits bar follows the grid (not the wrapper), so the
-   オンデマ row is never covered by the credits card.
-   .tt-fill height is calc(100% + 110px): 100% is #view-tt's content
-   height (screen minus 2px top + 20px bottom .screen padding); +110px
-   is the 20px bottom padding plus the credits bar (66px + 12px + 12px
-   margins), so the wrapper's bottom edge lands one credits-bar below
-   the screen's bottom edge and the grid's bottom edge lands on it.
-   #fitgrid-js is left in place as a fallback for engines where % heights
-   do not resolve: a stale inline height is harmless now, because
-   flex-grow/shrink correct it (harness-verified 2026-12-07: stale 300px
-   and 900px inline heights both render at the exact fill height).
-   Rows/cells/times/オンデマ行 untouched; the tab bar is untouched.
-   Wide-screen max-height caps (780/820px) and the short-screen
-   min-heights still apply, as before. */
-#view-tt .tt-fill{ display:flex; flex-direction:column; height:calc(100% + 110px); }
-#view-tt .tt-fill .appbar, #view-tt .tt-fill #announce-banner,
-#view-tt .tt-fill .next-strip, #view-tt .tt-fill .tt-dash,
-#view-tt .tt-fill .credits-bar{ flex:0 0 auto; }
-#view-tt .tt-fill .tt{ flex:1 1 auto; height:auto; }
-</style>
-<style id="weeklabel-fix">
-/* weeklabel-fix (2026-12-07): 「今週は第何週か」を時間割上部に常時表示する。
-   The timetable appbar only showed the semester name, so the current week
-   number (counted by curWeekFor from the term's first class day) was
-   invisible (user report 2026-12-07 17:11). renderTT() fills #tt-weekbar
-   with a claret pill (第N週) + this week's Mon–Sat dates, using the same
-   TERM_STARTS / curWeekFor model the course detail already uses.
-   The bar lives in .tt-fill, so it must be a fixed-height flex child,
-   exactly like the appbar / next-strip / dash blocks. */
-#view-tt .tt-fill .tt-weekbar{ flex:0 0 auto; display:flex; align-items:center; gap:8px; padding:0 2px 7px; }
-#view-tt .tt-weekbar[hidden]{ display:none; }
-#view-tt .tt-week-pill{ background:var(--claret); color:#fff; font-size:12px; font-weight:900; border-radius:999px; padding:2.5px 10px; letter-spacing:.02em; }
-#view-tt .tt-week-dates{ font-size:12px; font-weight:700; color:var(--app-sub); }
 </style>
 <script id="boot-diag-js">
 /* 起動計測（2026-12-10 master34・Sophia #375 移植）：計測レコードの保存
