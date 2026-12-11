@@ -10,6 +10,12 @@
 #     data (grading / plan / textbook / notes for all 8,540 courses) and
 #     the plan-normalisation meta. index.html loads them lazily when a
 #     course detail opens — without them details stay empty.
+#   - deferred-regplan.js / deferred-i18n.js ARE copied (added 2026-12-10,
+#     master34/Sophia #375 port): the registration-plan module (~2.91MB)
+#     and i18n dictionaries (~1.45MB) were split out of index.html and are
+#     loaded on demand by the bridges — without them the plan view and
+#     language switching break (the i18n file also carries the 18-byte
+#     SUBS repair; see DEPLOY-LOG §41).
 #   - courses-light.js IS copied: Komazawa's 8,540 syllabus entries live
 #     in this separate file (unlike Aoyama, where they are inline) and
 #     index.html loads it — without it the timetable is empty.
@@ -31,6 +37,8 @@ for n in 1 2 3 4 5 6; do
   cp "$APP_DIR/courses-rich-$n.js" "$WWW_DIR/courses-rich-$n.js"
 done
 cp "$APP_DIR/plan-meta.js" "$WWW_DIR/plan-meta.js"
+cp "$APP_DIR/deferred-regplan.js" "$WWW_DIR/deferred-regplan.js"
+cp "$APP_DIR/deferred-i18n.js" "$WWW_DIR/deferred-i18n.js"
 cp "$APP_DIR/terms.html"       "$WWW_DIR/terms.html"
 cp "$APP_DIR/privacy.html"     "$WWW_DIR/privacy.html"
 
@@ -48,7 +56,7 @@ done
 # data file is missing, empty, or not the expected __LIGHT payload, and if
 # any copied asset is empty. Do not soften these into warnings.
 fail=0
-for f in index.html courses-light.js courses-rich-1.js courses-rich-2.js courses-rich-3.js courses-rich-4.js courses-rich-5.js courses-rich-6.js plan-meta.js terms.html privacy.html; do
+for f in index.html courses-light.js courses-rich-1.js courses-rich-2.js courses-rich-3.js courses-rich-4.js courses-rich-5.js courses-rich-6.js plan-meta.js deferred-regplan.js deferred-i18n.js terms.html privacy.html; do
   if [ ! -s "$WWW_DIR/$f" ]; then echo "ERROR: www/$f missing or empty" >&2; fail=1; fi
 done
 if ! head -c 100 "$WWW_DIR/courses-light.js" | grep -q "window.__LIGHT"; then
@@ -69,6 +77,12 @@ for n in 1 2 3 4 5 6; do
 done
 if ! head -c 100 "$WWW_DIR/plan-meta.js" | grep -q "window.__PLANMETA"; then
   echo "ERROR: www/plan-meta.js does not start with window.__PLANMETA — wrong file?" >&2; fail=1
+fi
+if ! grep -q "履修登録プラン1" "$WWW_DIR/deferred-regplan.js"; then
+  echo "ERROR: www/deferred-regplan.js does not contain 履修登録プラン1 — wrong file?" >&2; fail=1
+fi
+if ! grep -q "komazawa-mikata-lang-v2" "$WWW_DIR/deferred-i18n.js"; then
+  echo "ERROR: www/deferred-i18n.js does not contain komazawa-mikata-lang-v2 — wrong file?" >&2; fail=1
 fi
 [ "$fail" -ne 0 ] && exit 1
 echo "data check OK: courses-light.js carries $records course records"
