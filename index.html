@@ -9930,7 +9930,88 @@ window.__whenCoursesReady = function(cb){
         attState[code] = sessCounts(code);
         var st = attState[code];
         var p = PERIODS[c.period-1] || { s:"", e:"" };
-        var gradList = c.grading.map(function(g,i){ return { g:g, i:i }; }).filter(function(x){ var gv = (x.g[2] === "" || x.g[2] == null) ? 0 : x.g[2]; return gv > 0; });
+        // grading split: lumped label/note -> itemized rows (patch cd)
+function __fw(s){ return String(s||'').replace(/[０-９]/g,function(c){return String.fromCharCode(c.charCodeAt(0)-0xFEE0);}).replace(/％/g,'%').replace(/（/g,'(').replace(/）/g,')'); }
+function __cleanName(n){
+  n = n.replace(/^[\s・、,。:：\-—(◆]+/,'').replace(/[\s・、,。:：\-—)]+$/,'').trim();
+  if (n.length > 16){
+    var cut = Math.max(n.lastIndexOf('は'), n.lastIndexOf(':'), n.lastIndexOf('：'));
+    if (cut >= 0 && n.length - cut - 1 >= 2) n = n.slice(cut+1).trim();
+  }
+  n = n.replace(/(は|が|を|に|で|の)$/,'').trim();
+  return n;
+}
+function __parseGradeItems(text){
+  if (!text) return null;
+  var t = __fw(text).replace(/(\d),(\d)/g,'$1$2');
+  if ((t.match(/\d+(?:\.\d+)?\s*%/g)||[]).length < 2) return null;
+  var segs = t.split(/[、,。\n;；\/／]/);
+  var items = [], pending = '';
+  function addSeg(seg){
+    seg = seg.trim();
+    if (!seg) return true;
+    var ms = seg.match(/\d+(?:\.\d+)?\s*%/g);
+    if (!ms){
+      if (seg.length <= 16 && !/(は|が|場合|とき|時)$/.test(seg))
+        pending = pending ? pending+'・'+seg.replace(/^[◆・\s]+/,'') : seg.replace(/^[◆・\s]+/,'');
+      return true;
+    }
+    if (ms.length > 1){
+      var parts = seg.split(/\s+/).filter(Boolean);
+      if (parts.length < 2) return false;
+      for (var k=0;k<parts.length;k++) if (!addSeg(parts[k])) return false;
+      return true;
+    }
+    var m = seg.match(/^(.*?)(各)?\s*(\d+(?:\.\d+)?)\s*%\s*(.*)$/);
+    if (!m) return false;
+    var pct = parseFloat(m[3]);
+    if (!(pct > 0 && pct <= 100)) return false;
+    var name, rest = (m[4]||'').trim();
+    if (m[1].trim() === '' || /^\(?$/.test(m[1].trim())){
+      name = __cleanName(rest.replace(/^[)）\s]+/,''));
+      if (!name) return false;
+      items.push([name,'',pct]);
+    } else {
+      name = __cleanName((pending ? pending+'・' : '') + m[1].replace(/\($/,''));
+      if (name.length > 24) name = __cleanName(m[1].replace(/\($/,''));
+      pending = '';
+      if (!name || name.length > 30) return false;
+      if (m[2] === '各' && name.indexOf('・') >= 0){
+        name.split('・').forEach(function(p){ p=__cleanName(p); if(p) items.push([p,'',pct]); });
+      } else {
+        items.push([name,'',pct]);
+      }
+    }
+    return true;
+  }
+  for (var i=0;i<segs.length;i++) if (!addSeg(segs[i])) return null;
+  return items.length >= 2 ? items : null;
+}
+function __splitGrading(rows){
+  var out = [];
+  (rows||[]).forEach(function(row){
+    var label = String(row[0]||''), note = String(row[1]||''), pct = row[2];
+    var rowPct = (pct===''||pct==null) ? null : +pct;
+    var items = __parseGradeItems(label) || __parseGradeItems(note);
+    if (items){
+      var sum = items.reduce(function(a,b){return a+b[2];},0);
+      if (rowPct==null ? (sum>=90&&sum<=110) : Math.abs(sum-rowPct)<=2){
+        items.forEach(function(it){ out.push(it); });
+        return;
+      }
+    }
+    if ((rowPct==null || rowPct===0) && !items){
+      var mentions = (__fw(label+' '+note).match(/\d+(?:\.\d+)?\s*%/g)||[]);
+      if (mentions.length === 1){
+        var v = parseFloat(mentions[0]);
+        if (v>0 && v<=100){ out.push([label, note, v]); return; }
+      }
+    }
+    out.push(row);
+  });
+  return out;
+}
+        var gradList = __splitGrading(c.grading).map(function(g,i){ return { g:g, i:i }; }).filter(function(x){ var gv = (x.g[2] === "" || x.g[2] == null) ? 0 : x.g[2]; return gv > 0; });
         var gradHtml = gradList.length ? '<div class="gradebar">' + gradList.map(function(x){
           var g = x.g; var gv = (g[2] === "" || g[2] == null) ? 0 : g[2]; return '<div style="width:'+gv+'%;background:'+SEGCOLORS[x.i%SEGCOLORS.length]+'"></div>';
         }).join("") + '</div><ul class="grade-legend">' + gradList.map(function(x){
