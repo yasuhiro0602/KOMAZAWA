@@ -1,0 +1,5 @@
+/* Japanese localization for permission dialogs. */
+"CFBundleDisplayName" = "駒澤生のみかた";
+"NSCameraUsageDescription" = "友だち追加のQRコードを読み取るためにカメラを使用します。";
+"NSLocationAlwaysAndWhenInUseUsageDescription" = "アプリを閉じている間も、キャンパスに着いたタイミングで出席記録をサポートするために位置情報を使います。位置情報がサーバーに送られたり、保存されたりすることはありません。";
+"NSLocationWhenInUseUsageDescription" = "授業の出席記録をサポートするため、キャンパス内にいるかの判定に位置情報を使います。";

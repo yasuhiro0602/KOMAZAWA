@@ -20,6 +20,13 @@ import UIKit
 ///   stored on disk (only buffered in memory, capped, until the JS side
 ///   collects them) and never sent anywhere.
 /// - `startUpdatingLocation` is never called anywhere in this plugin.
+/// - `requestCurrentFix` (Komazawa master42, 2026-12-12) lets JS ask
+///   for the same one-shot fix on demand — used when the map tab
+///   opens, so an off-campus user (for whom no fence entry can ever
+///   fire) still gets a real position for the map's status line
+///   instead of "not acquired" forever. The fix is resolved to the
+///   waiting call AND delivered through the normal fenceEnter path,
+///   so the JS judgement is identical.
 ///
 /// Terminated-app relaunch: region definitions + the enabled flag are kept
 /// in UserDefaults. On `load()` (which also runs when iOS relaunches the
@@ -35,7 +42,10 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
         CAPPluginMethod(name: "registerFences", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "unregisterFences", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getPendingFixes", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "getAuthorizationStatus", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "getAuthorizationStatus", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "requestCurrentFix", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "openAppSettings", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "requestAlwaysAuthorization", returnType: CAPPluginReturnPromise)
     ]
 
     private let defaultsRegionsKey = "campusFence.regions.v1"
@@ -51,6 +61,10 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
     /// One-shot fix state (at most one requestLocation in flight).
     private var fixInFlight = false
     private var fixRegionId: String = ""
+    /// The JS call waiting on an on-demand one-shot fix
+    /// (requestCurrentFix), if any. Resolved by finishFix, rejected
+    /// by finishWithoutFix, alongside the fenceEnter delivery.
+    private var oneShotCall: CAPPluginCall?
     private var fixTimeoutWork: DispatchWorkItem?
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
 
@@ -144,6 +158,57 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
         }
     }
 
+    /// Opens this app's page in iOS Settings (location permission etc.).
+    /// Same implementation as Sophia's CampusFencePlugin.
+    @objc func openAppSettings(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            if let url = URL(string: UIApplication.openSettingsURLString) {
+                UIApplication.shared.open(url, options: [:], completionHandler: nil)
+            }
+            call.resolve()
+        }
+    }
+
+    /// Upgrade "when in use" to "always" (master44). JS calls this ONLY
+    /// after the user agrees in the in-app explanation UI, because the
+    /// iOS upgrade prompt can be shown just once. No-op (resolves the
+    /// current status) unless the status is authorizedWhenInUse.
+    @objc func requestAlwaysAuthorization(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else {
+                return call.resolve(["status": "unknown"])
+            }
+            self.ensureManager()
+            if self.manager.authorizationStatus == .authorizedWhenInUse {
+                self.manager.requestAlwaysAuthorization()
+            }
+            call.resolve([
+                "status": Self.authString(self.manager.authorizationStatus)
+            ])
+        }
+    }
+
+    /// On-demand one-shot fix (master42): same requestLocation flow
+    /// as a fence entry, but started by JS (map tab open). Rejects
+    /// with code "DENIED" when the app has no location permission,
+    /// "BUSY" when another on-demand call is already waiting, and
+    /// "UNAVAILABLE" when no fix could be obtained.
+    @objc func requestCurrentFix(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return call.reject("plugin unavailable", "UNAVAILABLE") }
+            self.ensureManager()
+            let status = self.manager.authorizationStatus
+            if status == .denied || status == .restricted {
+                return call.reject("location permission denied", "DENIED")
+            }
+            if self.oneShotCall != nil {
+                return call.reject("a one-shot fix is already in flight", "BUSY")
+            }
+            self.oneShotCall = call
+            self.beginOneShot(regionId: "manual")
+        }
+    }
+
     // MARK: - Region monitoring setup
 
     private func ensureManager() {
@@ -213,8 +278,14 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
 
     private func handleEntry(regionId: String) {
         beginBackgroundTask()
+        beginOneShot(regionId: regionId)
+    }
+
+    /// Starts (or joins) the single in-flight one-shot fix. Shared
+    /// by fence entries and by requestCurrentFix.
+    private func beginOneShot(regionId: String) {
         if fixInFlight {
-            // A fix is already on its way; it serves this entry too.
+            // A fix is already on its way; it serves this request too.
             fixRegionId = regionId
             return
         }
@@ -257,6 +328,10 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
                 pendingFixes.removeFirst(pendingFixes.count - 5)
             }
         }
+        if let pending = oneShotCall {
+            oneShotCall = nil
+            pending.resolve(fix)
+        }
         endBackgroundTask()
     }
 
@@ -264,6 +339,15 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
         fixInFlight = false
         fixTimeoutWork?.cancel()
         fixTimeoutWork = nil
+        if let pending = oneShotCall {
+            oneShotCall = nil
+            let status = manager.authorizationStatus
+            if status == .denied || status == .restricted {
+                pending.reject("location permission denied", "DENIED")
+            } else {
+                pending.reject("no location fix available", "UNAVAILABLE")
+            }
+        }
         endBackgroundTask()
     }
 
