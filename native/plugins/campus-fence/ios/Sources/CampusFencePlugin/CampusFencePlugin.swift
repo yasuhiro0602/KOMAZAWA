@@ -135,6 +135,12 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
     /// run 49257358533.)
     private var monitorHelperHolder: Any?
     private let monitorName = "mikata.campus.fence.monitor"
+    /// master51 crash-loop guard for the CLMonitor layer: process
+    /// starts that reach helper creation are counted; surviving
+    /// 20 s resets the counter (see monitorHelper()).
+    private let defaultsCLMonStartsKey = "campusFence.clmon.starts.v1"
+    private var clMonitorSessionDisabled = false
+    private var clMonitorGuardScheduled = false
 
     /// One-shot fix state (at most one requestLocation in flight).
     private var fixInFlight = false
@@ -224,7 +230,10 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
             }
             self.stopSignificantLocationMonitoring()
             if #available(iOS 17, *) {
-                self.monitorHelper().stopAndRemove(ids: Array(ids))
+                // master51: never create a helper just to tear down.
+                if let helper = self.monitorHelperHolder as? CampusMonitorHelper {
+                    helper.stopAndRemove(ids: Array(ids))
+                }
             }
             UserDefaults.standard.removeObject(forKey: self.defaultsPendingKey)
             UserDefaults.standard.removeObject(forKey: self.defaultsEntriesKey)
@@ -403,24 +412,32 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
     /// retroCheckCLMonitor consumes); this method only picks the
     /// newest one. Pre-iOS 17 / no fences: state "unknown".
     @objc func getMonitorState(_ call: CAPPluginCall) {
-        if #available(iOS 17.0, *) {
-            let regions = persistedRegions()
-            guard !regions.isEmpty else { call.resolve(["state": "unknown"]); return }
-            let helper = monitorHelper()
-            helper.sync(conditions: monitorConditions(regions: regions))
-            helper.fetchRecords { records in
-                var best: (id: String, state: String, timeMs: Int)? = nil
-                for rec in records {
-                    if best == nil || rec.timeMs > best!.timeMs { best = rec }
+        // master51: hop to the main queue like every other plugin
+        // method. The master50 version ran on Capacitor's plugin
+        // thread and touched monitorHelperHolder / created the
+        // helper from there, racing the main-queue call sites.
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return call.resolve(["state": "unknown"]) }
+            if #available(iOS 17.0, *) {
+                let regions = self.persistedRegions()
+                guard !regions.isEmpty, let helper = self.monitorHelper() else {
+                    call.resolve(["state": "unknown"]); return
                 }
-                if let b = best {
-                    call.resolve(["state": b.state, "time": Double(b.timeMs), "regionId": b.id])
-                } else {
-                    call.resolve(["state": "unknown"])
+                helper.sync(conditions: self.monitorConditions(regions: regions))
+                helper.fetchRecords { records in
+                    var best: (id: String, state: String, timeMs: Int)? = nil
+                    for rec in records {
+                        if best == nil || rec.timeMs > best!.timeMs { best = rec }
+                    }
+                    if let b = best {
+                        call.resolve(["state": b.state, "time": Double(b.timeMs), "regionId": b.id])
+                    } else {
+                        call.resolve(["state": "unknown"])
+                    }
                 }
+            } else {
+                call.resolve(["state": "unknown"])
             }
-        } else {
-            call.resolve(["state": "unknown"])
         }
     }
 
@@ -553,10 +570,30 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
     }
 
     @available(iOS 17.0, *)
-    private func monitorHelper() -> CampusMonitorHelper {
+    private func monitorHelper() -> CampusMonitorHelper? {
         if let existing = monitorHelperHolder as? CampusMonitorHelper {
             return existing
         }
+        // master51 crash-loop guard: if the process keeps dying
+        // shortly after CLMonitor creation, stop creating it. The
+        // counter lives in UserDefaults, is incremented once per
+        // process (at first creation), and is reset by a 20 s
+        // survival timer; >3 short-lived starts disable the layer
+        // for this session only. Region monitoring (the primary
+        // layer) is unaffected either way.
+        let startsKey = defaultsCLMonStartsKey
+        if clMonitorSessionDisabled {
+            scheduleCLMonitorGuardReset(startsKey: startsKey)
+            return nil
+        }
+        let starts = UserDefaults.standard.integer(forKey: startsKey) + 1
+        UserDefaults.standard.set(starts, forKey: startsKey)
+        if starts > 3 {
+            clMonitorSessionDisabled = true
+            scheduleCLMonitorGuardReset(startsKey: startsKey)
+            return nil
+        }
+        scheduleCLMonitorGuardReset(startsKey: startsKey)
         let helper = CampusMonitorHelper(name: monitorName)
         helper.onEvent = { [weak self] kind, regionId, timeMs in
             guard let self = self else { return }
@@ -574,11 +611,29 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
         return helper
     }
 
+    private func scheduleCLMonitorGuardReset(startsKey: String) {
+        if clMonitorGuardScheduled { return }
+        clMonitorGuardScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
+            UserDefaults.standard.set(0, forKey: startsKey)
+        }
+    }
+
     /// Hands the current fence set to the helper, which (re)adds
     /// any missing conditions and consumes the event stream.
     private func syncCLMonitor(regions: [PluginCallResultData]) {
         if #available(iOS 17.0, *) {
-            monitorHelper().sync(conditions: monitorConditions(regions: regions))
+            let conditions = monitorConditions(regions: regions)
+            // master51: deferred start — CLMonitor setup runs a
+            // few seconds after registration, never inside the
+            // launch burst, and never if the crash-loop guard has
+            // disabled the layer for this session.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+                guard let self = self else { return }
+                if #available(iOS 17.0, *) {
+                    self.monitorHelper()?.sync(conditions: conditions)
+                }
+            }
         }
     }
 
@@ -595,7 +650,7 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
         if #available(iOS 17.0, *) {
             let regions = persistedRegions()
             guard !regions.isEmpty else { return }
-            let helper = monitorHelper()
+            guard let helper = monitorHelper() else { return }
             helper.sync(conditions: monitorConditions(regions: regions))
             helper.fetchRecords { [weak self] records in
                 guard let self = self else { return }
@@ -921,6 +976,18 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
 /// only ever sees plain values (condition geometry in;
 /// kind + regionId + event-time ms, and record state + time out;
 /// always delivered on the main queue).
+///
+/// master51 crash-hardening (2026-12-14): this class is NOT an
+/// actor, and the master50 version mutated `monitor` / `eventsTask`
+/// / `sessionHolder` from several concurrent Tasks plus the main
+/// queue with no synchronisation — a data race on every launch,
+/// when register + state check + JS reconcile fire together. Now
+/// ALL mutable state is guarded by one NSLock: monitor creation is
+/// single-flight, the events subscription is generation-guarded,
+/// sync() coalesces, and repeated stream failures disable the
+/// layer for the session instead of taking the app down. The
+/// CLLocationManager region layer does not depend on this class
+/// and keeps working if the layer is disabled.
 @available(iOS 17.0, *)
 final class CampusMonitorHelper {
     /// Called on the main queue for each monitor event: kind is
@@ -929,10 +996,21 @@ final class CampusMonitorHelper {
     var onEvent: ((String, String, Int) -> Void)?
 
     private let name: String
+    /// Guards every mutable property below. Held only for brief
+    /// synchronous check-and-set sections — never across an await.
+    private let lock = NSLock()
     private var monitor: CLMonitor?
+    private var creatingTask: Task<CLMonitor, Never>?
+    private var createGeneration = 0
     private var eventsTask: Task<Void, Never>?
+    private var eventsGeneration = 0
+    private var syncTask: Task<Void, Never>?
+    private var pendingConditions: [(id: String, latitude: Double, longitude: Double, radius: Double)]?
+    private var streamFailures = 0
+    private var disabled = false
     /// CLServiceSession (iOS 18+), boxed as Any so this iOS 17
-    /// class needs no iOS 18-annotated stored property.
+    /// class needs no iOS 18-annotated stored property. Only ever
+    /// touched under `lock`.
     private var sessionHolder: Any?
 
     init(name: String) {
@@ -940,14 +1018,40 @@ final class CampusMonitorHelper {
     }
 
     /// (Re)adds any missing fence conditions and starts consuming
-    /// the events stream (once). Safe to call repeatedly: adding
-    /// an existing identifier would replace the condition, so ids
-    /// already registered are skipped.
+    /// the events stream (once). Safe to call repeatedly and from
+    /// any queue: calls coalesce — the latest conditions win and a
+    /// single sync Task drains them.
     func sync(conditions: [(id: String, latitude: Double, longitude: Double, radius: Double)]) {
         startEventsIfNeeded()
-        Task { [weak self] in
+        lock.lock()
+        if disabled { lock.unlock(); return }
+        pendingConditions = conditions
+        if syncTask != nil { lock.unlock(); return }
+        syncTask = Task { [weak self] in
             guard let self = self else { return }
-            let monitor = await self.ensureMonitor()
+            await self.runSyncLoop()
+        }
+        lock.unlock()
+    }
+
+    private func runSyncLoop() async {
+        while true {
+            lock.lock()
+            let conditions = pendingConditions
+            pendingConditions = nil
+            if conditions == nil {
+                syncTask = nil
+                lock.unlock()
+                return
+            }
+            lock.unlock()
+            guard let conditions = conditions else { continue }
+            guard let monitor = await ensureMonitor() else {
+                lock.lock()
+                syncTask = nil
+                lock.unlock()
+                return
+            }
             let ids = await monitor.identifiers
             for c in conditions where !ids.contains(c.id) {
                 let condition = CLMonitor.CircularGeographicCondition(
@@ -959,30 +1063,46 @@ final class CampusMonitorHelper {
     }
 
     /// Stops consuming events and removes the given conditions
-    /// (used by unregisterFences).
+    /// (used by unregisterFences). State is snapshotted under the
+    /// lock and generations are bumped first, so Tasks still in
+    /// flight can neither resurrect the monitor nor clear state
+    /// belonging to a later registration.
     func stopAndRemove(ids: [String]) {
+        lock.lock()
+        eventsGeneration += 1
+        createGeneration += 1
         eventsTask?.cancel()
         eventsTask = nil
-        if let monitor = monitor {
+        syncTask?.cancel()
+        syncTask = nil
+        pendingConditions = nil
+        creatingTask = nil
+        let existing = monitor
+        monitor = nil
+        sessionHolder = nil
+        lock.unlock()
+        if let monitor = existing {
             Task {
                 for id in ids {
                     await monitor.remove(id)
                 }
             }
         }
-        monitor = nil
-        sessionHolder = nil
     }
 
     /// Reads every registered condition's record and reports each
-    /// lastEvent as (id, state, timeMs) on the main queue.
+    /// lastEvent as (id, state, timeMs) on the main queue. A
+    /// disabled / unavailable layer reports an empty list.
     func fetchRecords(completion: @escaping ([(id: String, state: String, timeMs: Int)]) -> Void) {
         Task { [weak self] in
             guard let self = self else {
                 DispatchQueue.main.async { completion([]) }
                 return
             }
-            let monitor = await self.ensureMonitor()
+            guard let monitor = await self.ensureMonitor() else {
+                DispatchQueue.main.async { completion([]) }
+                return
+            }
             let ids = await monitor.identifiers
             var out: [(id: String, state: String, timeMs: Int)] = []
             for id in ids {
@@ -1004,17 +1124,24 @@ final class CampusMonitorHelper {
     }
 
     private func startEventsIfNeeded() {
-        if eventsTask != nil { return }
-        eventsTask = Task { [weak self] in
+        lock.lock()
+        if disabled || eventsTask != nil { lock.unlock(); return }
+        eventsGeneration += 1
+        let gen = eventsGeneration
+        let task = Task { [weak self] in
             guard let self = self else { return }
-            let monitor = await self.ensureMonitor()
+            guard let monitor = await self.ensureMonitor() else {
+                self.clearEventsTask(generation: gen)
+                return
+            }
             // CLMonitor.Events is a THROWING async sequence: iterating
             // it requires `try`, and the thrown error must be handled
             // (Sophia round57, from the real CI log: "call can throw,
             // but the error is not handled" — the f package's run
             // 49259152454 failed Archive with the same statement).
-            // On error the stream is dead; clear eventsTask so a
-            // later start can subscribe again.
+            // On error the stream is dead; the generation-guarded
+            // clearing lets a later start subscribe again, and
+            // repeated failures disable the layer for the session.
             do {
                 for try await event in await monitor.events {
                     let kind: String
@@ -1030,25 +1157,66 @@ final class CampusMonitorHelper {
                         handler?(kind, regionId, timeMs)
                     }
                 }
+                self.noteStreamEnded(generation: gen)
             } catch {
-                self.eventsTask = nil
+                self.noteStreamEnded(generation: gen)
             }
         }
+        eventsTask = task
+        lock.unlock()
     }
 
-    /// Returns the process's single monitor, creating it (and on
-    /// iOS 18+ an Always service session) if needed.
-    private func ensureMonitor() async -> CLMonitor {
-        if let existing = monitor { return existing }
-        if #available(iOS 18.0, *) {
-            // Background event delivery on iOS 18+ expects the app
-            // to hold a service session for Always access.
-            if sessionHolder == nil {
-                sessionHolder = CLServiceSession(authorization: .always)
+    private func clearEventsTask(generation gen: Int) {
+        lock.lock()
+        if eventsGeneration == gen { eventsTask = nil }
+        lock.unlock()
+    }
+
+    private func noteStreamEnded(generation gen: Int) {
+        lock.lock()
+        if eventsGeneration == gen { eventsTask = nil }
+        streamFailures += 1
+        if streamFailures >= 3 { disabled = true }
+        lock.unlock()
+    }
+
+    /// Returns the process's single monitor, creating it if
+    /// needed. Single-flight: concurrent callers await the SAME
+    /// creation Task, and the finished monitor is stored only if
+    /// the creation generation is unchanged (a stopAndRemove in
+    /// between wins). Returns nil when the layer is disabled.
+    private func ensureMonitor() async -> CLMonitor? {
+        let task: Task<CLMonitor, Never>
+        let gen: Int
+        lock.lock()
+        if disabled { lock.unlock(); return nil }
+        if let existing = monitor { lock.unlock(); return existing }
+        gen = createGeneration
+        if let creating = creatingTask {
+            task = creating
+        } else {
+            let monitorName = name
+            let t = Task { () -> CLMonitor in
+                return await CLMonitor(monitorName)
+            }
+            creatingTask = t
+            task = t
+        }
+        lock.unlock()
+        let created = await task.value
+        lock.lock()
+        if createGeneration == gen && creatingTask != nil {
+            monitor = created
+            creatingTask = nil
+            if #available(iOS 18.0, *) {
+                // Background event delivery on iOS 18+ expects the
+                // app to hold a service session for Always access.
+                if sessionHolder == nil {
+                    sessionHolder = CLServiceSession(authorization: .always)
+                }
             }
         }
-        let created = await CLMonitor(name)
-        monitor = created
+        lock.unlock()
         return created
     }
 }

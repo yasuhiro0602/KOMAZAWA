@@ -6400,11 +6400,6 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
                     <option value="other">その他</option>
                   </select>
                 </div>
-                <div class="pf-row">
-                  <label>カラー</label>
-                  <div class="task-colors" id="task-colors" role="radiogroup" aria-label="課題のカラー"></div>
-                  <div class="task-color-name" id="task-color-name"></div>
-                </div>
                 <div class="pf-row pf-times">
                   <div>
                     <label for="task-due-date">締切の日付</label>
@@ -16005,24 +16000,9 @@ function __splitGrading(rows){
         document.getElementById("task-remind-custom-row").hidden = kind !== "custom";
       }
       var taskColorSel = "normal"; /* シートで選択中の課題カラー */
-      function renderTaskColorPicker(){
-        var box = document.getElementById("task-colors");
-        if (!box) return;
-        box.innerHTML = TASK_COLORS.map(function(c){
-          var sel = c.key === taskColorSel;
-          var isN = c.key === "normal";
-          return '<button type="button" class="task-color-sw' + (isN ? " is-normal" : "") + '" role="radio" aria-checked="' + (sel ? "true" : "false") +
-            '" aria-label="' + esc(c.name) + '" data-task-color="' + c.key + '" style="background:' + (isN ? "var(--app-card)" : c.full) + '">' + (sel ? "✓" : "") + "</button>";
-        }).join("");
-        var nm = document.getElementById("task-color-name");
-        if (nm) TASK_COLORS.forEach(function(c){ if (c.key === taskColorSel) nm.textContent = c.name; });
-        box.querySelectorAll("[data-task-color]").forEach(function(b){
-          b.addEventListener("click", function(){
-            taskColorSel = b.getAttribute("data-task-color");
-            renderTaskColorPicker();
-          });
-        });
-      }
+      /* master51（Sophia round58 と同仕様）: 課題シートのカラー変更欄は
+         廃止。taskColorSel は開いた課題の既存色を引き継ぐためだけに残し、
+         保存済みの色はカード表示に継続使用する（TASK_COLORS は表示用）。 */
       function syncTaskKindLabels(){
         var catEl = document.getElementById("task-cat");
         var isTest = !!(catEl && catEl.value === "test");
@@ -16331,7 +16311,6 @@ function __splitGrading(rows){
         var t = null;
         if (taskEditId !== null) tasks.forEach(function(x){ if (x.id === taskEditId) t = x; });
         taskColorSel = t ? taskColorOf(t).key : "normal";
-        renderTaskColorPicker();
         document.getElementById("task-sheet-ttl").textContent = t ? "課題を編集" : "課題を追加";
         document.getElementById("task-save").textContent = t ? "変更を反映する" : "追加する";
         document.getElementById("task-del").hidden = !t;
@@ -17971,7 +17950,7 @@ function __splitGrading(rows){
          ページ「運営」グループの「ユーザー検索」で、口コミ管理と
          同じ管理者ゲート（role:"admin"）の内側にだけ出す。
          非公開の状態（users/{uid}/private）は対象外。 */
-      var admuState = { q: "", results: null, targetUid: "", profile: undefined, profileFull: false, reviews: undefined, seq: 0, badgeDenied: false, stateCal: undefined, stateCalDenied: false, stateCalRequested: false };
+      var admuState = { q: "", results: null, targetUid: "", profile: undefined, profileFull: false, reviews: undefined, seq: 0, badgeDenied: false, stateCal: undefined, stateCalDenied: false, stateCalRequested: false, usage: undefined };
       function admuShow(){
         document.querySelectorAll(".view").forEach(function(v){ v.classList.toggle("on", v.id === "view-admin-user"); });
         document.querySelectorAll(".tabbar button").forEach(function(b){ b.classList.toggle("on", b.getAttribute("data-view") === "view-me"); });
@@ -18049,8 +18028,10 @@ function __splitGrading(rows){
         admuState.stateCal = undefined;
         admuState.stateCalDenied = false;
         admuState.stateCalRequested = false;
+        admuState.usage = undefined;
         renderAdmuShell();
         if (typeof window.__fbLoadAdminUser === "function"){ try { window.__fbLoadAdminUser(uid); } catch (e) {} }
+        if (typeof window.__fbLoadAdminUserUsage === "function"){ try { window.__fbLoadAdminUserUsage(uid); } catch (e) {} }
         if (typeof window.__fbLoadReviewsByUser === "function"){ try { window.__fbLoadReviewsByUser(uid); } catch (e) {} }
       }
       window.__fbSetAdminUser = function(uid, data){
@@ -18080,6 +18061,45 @@ function __splitGrading(rows){
         else admuState.stateCal = data || null;
         renderAdmuShell();
       };
+      window.__fbSetAdminUserUsage = function(uid, data){
+        if (!uid || uid !== admuState.targetUid) return;
+        admuState.usage = (typeof data === "undefined") ? null : data;
+        renderAdmuShell();
+      };
+      function admuUsageHTML(){
+        var us = admuState.usage;
+        if (us === undefined) return '<p class="adm-note">読み込み中…</p>';
+        if (us === null) return '<p class="adm-note">使用時間を読み込めませんでした。通信環境を確認してください。</p>';
+        if (us.denied) return '<div class="adm-hint">使用時間を表示するには、Firestore ルール v10（管理者の activity 読み取り許可）の公開が必要です。</div>';
+        var days = us.days || {};
+        var keys = Object.keys(days).sort();
+        if (!keys.length) return '<p class="adm-note">利用の記録がまだありません。</p>';
+        var DAY = 86400000, today0 = new Date(); today0.setHours(0, 0, 0, 0); today0 = today0.getTime();
+        function p2(n){ return (n < 10 ? "0" : "") + n; }
+        var tKey = new Date(today0).getFullYear() + "-" + p2(new Date(today0).getMonth() + 1) + "-" + p2(new Date(today0).getDate());
+        var tS = 0, wS = 0, mS = 0, allS = 0, lastDay = "";
+        keys.forEach(function(k){
+          var sec = days[k] || 0;
+          allS += sec;
+          var t = new Date(k + "T00:00:00").getTime();
+          if (k === tKey) tS = sec;
+          if (t >= today0 - 6 * DAY && t <= today0) wS += sec;
+          if (t >= today0 - 29 * DAY && t <= today0) mS += sec;
+          if (sec > 0 && k > lastDay) lastDay = k;
+        });
+        var lastActive = keys[keys.length - 1];
+        if (allS <= 0){
+          return '<p class="adm-note">使用時間の計測はこのバージョン（master51）から開始します。このユーザーにはまだ使用時間の記録がありません（過去分は計測されていません）。</p>' +
+            '<p class="adm-note">最終利用：' + lastActive + '</p>';
+        }
+        var h = '<div class="admd-stats">' +
+          '<div class="admd-stat"><span class="admd-num">' + dashFmtDur(tS) + '</span><span class="admd-lab">今日</span></div>' +
+          '<div class="admd-stat"><span class="admd-num">' + dashFmtDur(wS) + '</span><span class="admd-lab">直近7日</span></div>' +
+          '<div class="admd-stat"><span class="admd-num">' + dashFmtDur(mS) + '</span><span class="admd-lab">直近30日</span></div>' +
+          '<div class="admd-stat"><span class="admd-num">' + dashFmtDur(allS) + '</span><span class="admd-lab">合計（記録のある期間）</span></div></div>';
+        if (lastDay) h += '<p class="adm-note">使用時間の最終記録：' + lastDay + '（計測は master51 から開始。それ以前の使用時間は計測されていません）</p>';
+        return h;
+      }
       function admuPanelGridHTML(p){
         var cal = p && p.sharedCal;
         if (cal && (cal.tt || []).length){
@@ -18147,6 +18167,7 @@ function __splitGrading(rows){
           }
           h += '</div>';
           h += '<div><div class="adm-sec-t">時間割</div>'  + (admuState.profileFull ? admuPanelGridHTML(p) : '<p class="adm-note">読み込み中…</p>') + '</div>';
+          h += '<div><div class="adm-sec-t">使用時間</div>' + admuUsageHTML() + '</div>';
           h += '<div><div class="adm-sec-t">このユーザーの口コミ</div><div class="adm-list" id="admu-reviews-list"></div></div>';
         }
         body.innerHTML = h;
@@ -18386,6 +18407,12 @@ function __splitGrading(rows){
       }
       var dashDetailOpen = false;
       function dashDayKey(ts){ var d = new Date(ts); function p2(n){ return (n < 10 ? "0" : "") + n; } return d.getFullYear() + "-" + p2(d.getMonth() + 1) + "-" + p2(d.getDate()); }
+      function dashFmtDur(sec){
+        sec = Math.max(0, Math.floor(sec || 0));
+        if (sec >= 3600) return Math.floor(sec / 3600) + "時間" + Math.floor((sec % 3600) / 60) + "分";
+        if (sec >= 60) return Math.floor(sec / 60) + "分";
+        return sec + "秒";
+      }
       function dashUsageHTML(s, users){
         var act = s.activity;
         var h = '<div><div class="adm-sec-t">利用状況</div>';
@@ -18410,6 +18437,63 @@ function __splitGrading(rows){
           '<div class="admd-stat"><span class="admd-num">' + wau + '</span><span class="admd-lab">今週の利用者（7日）</span></div>' +
           '<div class="admd-stat"><span class="admd-num">' + mau + '</span><span class="admd-lab">30日の利用者</span></div>' +
           '<div class="admd-stat"><span class="admd-num">' + newW + '</span><span class="admd-lab">今週の新規登録</span></div></div>';
+        /* master51：使用時間（activity の sec 合計）。計測は master51 から
+           開始で、過去分は存在しない。記録が無い間はその旨を正直に出す。 */
+        var useMap = s.usage;
+        h += '<div class="adm-sec-t" style="margin-top:12px">使用時間</div>';
+        if (!useMap){
+          h += '<p class="adm-note">使用時間の集計はまだ表示できません。表示には Firestore ルールで管理者が activity を読めることが必要です。</p>';
+        } else {
+          var dayTot = {}, anyUse = false, firstUseDay = "";
+          users.forEach(function(u){
+            var m = useMap[u.uid] || {};
+            Object.keys(m).forEach(function(k){
+              var v = m[k] || 0;
+              if (v > 0){ anyUse = true; dayTot[k] = (dayTot[k] || 0) + v; if (!firstUseDay || k < firstUseDay) firstUseDay = k; }
+            });
+          });
+          if (!anyUse){
+            h += '<p class="adm-note">使用時間の計測はこのバージョン（master51）から開始します。まだ記録がありません。過去分の使用時間は計測されていないため、表示できる数値はありません。</p>';
+          } else {
+            var sumRec = 0, cntRec = 0;
+            for (var rd = 0; rd < 14; rd++){ var rk = dashDayKey(today0 - rd * DAY); if (dayTot[rk]){ sumRec += dayTot[rk]; cntRec++; } }
+            h += '<div class="admd-stats">' +
+              '<div class="admd-stat"><span class="admd-num">' + dashFmtDur(dayTot[dashDayKey(today0)] || 0) + '</span><span class="admd-lab">今日の使用時間（全員合計）</span></div>' +
+              '<div class="admd-stat"><span class="admd-num">' + dashFmtDur(cntRec ? Math.round(sumRec / cntRec) : 0) + '</span><span class="admd-lab">1日あたり平均（記録のある日・直近14日）</span></div></div>';
+            /* 期間別の内訳（計測セクションと共有の dashPeriod に従う）：
+               期間合計／1日あたりの合計／1人あたり（利用日平均）。 */
+            var prU = dashPeriodRange(dashPeriod, now), pLabU = DASH_PERIODS[dashPeriod].lab;
+            var totU = 0, udU = 0, perUserU = {}, recDaysU = {};
+            users.forEach(function(u){
+              var mm = useMap[u.uid] || {}; var pu = 0;
+              Object.keys(mm).forEach(function(k){
+                var t = new Date(k + "T00:00:00").getTime(); if (isNaN(t)) return;
+                recDaysU[k] = 1;
+                if (t >= prU.from && t < prU.to){ totU += mm[k]; pu += mm[k]; if (mm[k] > 0) udU++; }
+              });
+              perUserU[u.uid] = pu;
+            });
+            var elU;
+            if (dashPeriod === "today") elU = 1;
+            else if (dashPeriod === "all") elU = Math.max(1, Object.keys(recDaysU).length);
+            else if (dashPeriod === "month") elU = new Date(now).getDate();
+            else elU = Math.floor((today0 - prU.from) / DAY) + 1;
+            h += '<div class="admd-line"><span>' + pLabU + 'の使用時間（全ユーザー合計）</span><b>' + dashFmtDur(totU) + '</b></div>';
+            h += '<div class="admd-line"><span>1日あたりの合計（' + pLabU + 'の平均）</span><b>' + dashFmtDur(totU / elU) + '</b></div>';
+            h += '<div class="admd-line"><span>1人あたりの使用時間（1利用日平均）</span><b>' + (udU ? dashFmtDur(totU / udU) : "—") + '</b></div>';
+            if (dashDetailOpen){
+              var rankedU = users.slice().sort(function(a, b){ return (perUserU[b.uid] || 0) - (perUserU[a.uid] || 0); }).filter(function(u){ return (perUserU[u.uid] || 0) > 0; }).slice(0, 20);
+              if (rankedU.length){
+                h += '<div class="adm-sec-t" style="margin-top:12px">' + pLabU + 'の使用時間（ユーザー別）</div><div class="adm-list">' +
+                  rankedU.map(function(u){
+                    var name = u.displayName || (u.username ? "@" + u.username : "（名前未設定）");
+                    return '<div class="adm-row" data-dash-user="' + esc(u.uid) + '"><span class="adm-t">' + esc(name) + adminBadgeHtml(u) + '</span><span class="adm-m">' + dashFmtDur(perUserU[u.uid]) + '</span></div>';
+                  }).join("") + '</div>';
+              }
+            }
+            h += '<p class="adm-note">計測開始：' + firstUseDay + ' 〜（それ以前の使用時間は計測されていません）</p>';
+          }
+        }
         h += '<div class="adm-acts"><button type="button" class="adm-btn" id="dash-detail-btn">' + (dashDetailOpen ? "詳細を閉じる" : "詳細を見る") + '</button></div>';
         if (dashDetailOpen){
           h += '<div class="adm-sec-t" style="margin-top:12px">日別推移（14日）</div>';
@@ -18420,7 +18504,9 @@ function __splitGrading(rows){
               if (days.indexOf(key) >= 0) ac++;
               if ((u.createdAt || 0) >= d0 && (u.createdAt || 0) < d0 + DAY) nw++;
             });
-            h += '<div class="admd-line"><span>' + key.slice(5).replace("-", "/") + '</span><b>利用 ' + ac + "人 ・ 新規 " + nw + '人</b></div>';
+            var duSec = 0;
+            if (useMap) users.forEach(function(u){ duSec += (useMap[u.uid] || {})[key] || 0; });
+            h += '<div class="admd-line"><span>' + key.slice(5).replace("-", "/") + '</span><b>利用 ' + ac + "人 ・ 新規 " + nw + '人' + (useMap ? " ・ 使用時間 " + dashFmtDur(duSec) : "") + '</b></div>';
           }
           h += '<div class="adm-sec-t" style="margin-top:12px">週別（4週）</div>';
           for (var w = 3; w >= 0; w--){
@@ -18502,6 +18588,15 @@ function __splitGrading(rows){
           var days = act[u.uid].slice().sort();
           h += line("利用日数", days.length + "日");
           h += line("最終利用日", days.length ? esc(days[days.length - 1]) : "記録なし");
+        }
+        var useD = s.usage;
+        if (useD && useD[u.uid]){
+          var mmD = useD[u.uid], totD = 0, dCntD = 0;
+          Object.keys(mmD).forEach(function(kk){ if (mmD[kk] > 0){ totD += mmD[kk]; dCntD++; } });
+          if (totD > 0){
+            h += line("使用時間（累計）", dashFmtDur(totD));
+            h += line("使用時間（1利用日あたり）", dashFmtDur(totD / dCntD));
+          }
         }
         return h + '</div>';
       }
@@ -31128,8 +31223,55 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
           const lsKey = "mikata-activity-v1::" + user.uid;
           try { if (localStorage.getItem(lsKey) === key) { __activityMarked = mark; return; } } catch (e) { /* 控えが読めなくても記録は試みる */ }
           __activityMarked = mark;
-          await setDoc(doc(db, "users", user.uid, "activity", key), { ts: serverTimestamp() });
+          await setDoc(doc(db, "users", user.uid, "activity", key), { ts: serverTimestamp() }, { merge: true });
           try { localStorage.setItem(lsKey, key); } catch (e) { /* 控えの保存失敗は無視 */ }
+        } catch (e) { /* 計測の失敗で本体を止めない */ }
+      }
+
+      /* ---------- 計測：使用時間（master51・Sophia round58 から移植） ----------
+         ログイン中、画面が前面（visible）にある間だけ経過秒数を数え、
+         users/{uid}/activity/{YYYY-MM-DD} の sec へ加算する。記録するのは
+         「その日に前面で使った合計秒数」だけ（位置情報・操作内容・閲覧
+         履歴は記録しない）。5秒ごとの tick で、直前 tick からの差分が
+         15秒以内のときだけ加算する（スリープやタイマー抑制で空いた区間は
+         使っていないものとして数えない）。30秒たまるごと、背面へ移る
+         とき、ページを閉じるときに書き込む。失敗しても本体の動作は
+         止めない（ルール未対応の環境では無音で諦め、次回に回す）。 */
+      let __usageUid = "";
+      let __usagePending = 0;
+      let __usageLastTick = 0;
+      let __usageTimer = null;
+      let __usageFlushing = false;
+      function __usageDayKey(d) {
+        return d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2);
+      }
+      async function __usageFlush() {
+        if (__usageFlushing || !__usageUid || !db) return;
+        const sec = Math.floor(__usagePending);
+        if (sec < 1) return;
+        __usagePending -= sec;
+        __usageFlushing = true;
+        try {
+          await setDoc(doc(db, "users", __usageUid, "activity", __usageDayKey(new Date())), { sec: increment(sec) }, { merge: true });
+        } catch (e) { __usagePending += sec; /* 失敗分は次回の書き込みに回す */ }
+        __usageFlushing = false;
+      }
+      function startUsageTimer(user) {
+        try {
+          if (!user || !user.uid || !db) return;
+          if (__usageUid && __usageUid !== user.uid) __usagePending = 0;
+          __usageUid = user.uid;
+          if (__usageTimer) return;
+          __usageLastTick = Date.now();
+          __usageTimer = setInterval(() => {
+            try {
+              const now = Date.now();
+              const delta = (now - __usageLastTick) / 1000;
+              __usageLastTick = now;
+              if (document.visibilityState === "visible" && delta > 0 && delta <= 15) __usagePending += delta;
+              if (__usagePending >= 30) __usageFlush();
+            } catch (e) { /* 計測の失敗で本体を止めない */ }
+          }, 5000);
         } catch (e) { /* 計測の失敗で本体を止めない */ }
       }
       function applyLoggedIn(user, data) {
@@ -31969,6 +32111,33 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
         };
 
         /* 対象ユーザーの口コミだけを新しい順に本体側へ渡す（最大100件） */
+        /* master51：管理者専用 — 対象ユーザーの使用時間（users/{uid}/activity
+           の sec）を日別に読み、本体側（__fbSetAdminUserUsage）へ渡す。
+           ルール v10 で管理者の activity 読み取りが許可されるまでは
+           permission-denied になり、その場合は { denied: true } を渡す
+           （本体側はルール更新のヒントに落とす）。渡すのは日付と秒数だけ。 */
+        window.__fbLoadAdminUserUsage = async (uid) => {
+          const done = (data) => {
+            if (typeof window.__fbSetAdminUserUsage === "function") {
+              try { window.__fbSetAdminUserUsage(uid, data); } catch (e) { /* 本体側の失敗を伝播させない */ }
+            }
+          };
+          if (!window.__fbAccount || window.__fbAccount.role !== "admin" || !uid) { done(null); return; }
+          try {
+            const snap = await getDocs(collection(db, "users", uid, "activity"));
+            const days = {};
+            snap.forEach((ad) => {
+              const av = ad.data() || {};
+              days[ad.id] = (typeof av.sec === "number" && av.sec > 0) ? av.sec : 0;
+            });
+            done({ days: days });
+          } catch (e) {
+            if (e && e.code === "permission-denied") { done({ denied: true }); return; }
+            console.warn("管理用使用時間の読み込みに失敗しました", e);
+            done(null);
+          }
+        };
+
         window.__fbLoadReviewsByUser = async (uid) => {
           const done = (list) => {
             if (typeof window.__fbSetAdminUserReviews === "function") {
@@ -32357,26 +32526,29 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
                 reviewList.push({ uid: rv.uid || "", ts: tsToMs(rv.createdAt) || (typeof rv.clientTs === "number" ? rv.clientTs : 0) });
               });
             } catch (e) { /* レビュー明細が取れない環境では総数だけ表示する */ }
-            let activity = null;
+            let activity = null, usage = null;
             try {
               activity = {};
+              usage = {};
               let deniedCount = 0, okCount = 0;
               for (const u of users) {
                 if (deniedCount >= 3 && okCount === 0) break;
                 try {
                   const asnap = await getDocs(collection(db, "users", u.uid, "activity"));
                   const days = [];
-                  asnap.forEach((ad) => { days.push(ad.id); });
+                  const use = {};
+                  asnap.forEach((ad) => { days.push(ad.id); const av = ad.data() || {}; if (typeof av.sec === "number" && av.sec > 0) use[ad.id] = av.sec; });
                   activity[u.uid] = days;
+                  usage[u.uid] = use;
                   okCount++;
                 } catch (ae) {
                   if (ae && ae.code === "permission-denied") deniedCount++;
                   activity[u.uid] = [];
                 }
               }
-              if (okCount === 0 && deniedCount > 0) activity = null;
-            } catch (e) { activity = null; }
-            done({ users: users, reviewCount: reviewCount, reviewList: reviewList, activity: activity });
+              if (okCount === 0 && deniedCount > 0) { activity = null; usage = null; }
+            } catch (e) { activity = null; usage = null; }
+            done({ users: users, reviewCount: reviewCount, reviewList: reviewList, activity: activity, usage: usage });
           } catch (e) {
             console.warn("管理統計の読み込みに失敗しました", e);
             done(null);
@@ -32886,6 +33058,8 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
             applyLoggedIn(user, data);
             /* 計測（2026-12-05）：今日のアクティブを記録する（失敗は無音） */
             recordDailyActivity(user);
+            /* 計測（master51）：使用時間の計測を開始する（失敗は無音） */
+            startUsageTimer(user);
             /* 所属（grade / faculty）が未保存なら、初回設定シートを強制表示する。
                あわせて、ドキュメントが作られたばかりの初回ログインでは、端末側
                プロフィールの移行で所属が埋まっていても必ずシートを出す
@@ -32948,6 +33122,13 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
         document.addEventListener("visibilitychange", () => {
           try { if (!document.hidden && auth && auth.currentUser) recordDailyActivity(auth.currentUser); } catch (e) { /* 計測の失敗で本体を止めない */ }
         });
+
+        /* 計測（master51）：背面へ移るとき・ページを閉じるときに、使用時間の
+           未書き込み分を activity へ流す（ベストエフォート・失敗は無音） */
+        document.addEventListener("visibilitychange", () => {
+          try { if (document.hidden) __usageFlush(); } catch (e) { /* 計測の失敗で本体を止めない */ }
+        });
+        window.addEventListener("pagehide", () => { try { __usageFlush(); } catch (e) { /* 計測の失敗で本体を止めない */ } });
 
         const loginBtn = el("btn-google-login");
         if (loginBtn) loginBtn.addEventListener("click", async () => {
