@@ -8244,7 +8244,21 @@ window.__whenCoursesReady = function(cb){
             if (res && typeof res.status === "string"){ nativeFenceAuth = res.status; renderGeoSettings(); }
             /* 登録の非同期の間に設定が OFF にされたら、すぐ解除する */
             if (!geoEnabled) nativeGeoStop();
-            else drainPendingFenceFixes(plugin);
+            else {
+              drainPendingFenceFixes(plugin);
+              /* master49 (Sophia #388 / round54 port): 登録時の
+                 requestState で作られた保存プレゼンス（滞在ログ）は、
+                 リスナー接続時の回収処理（attachFenceListener）より
+                 後に保存されうる。登録完了のタイミングで滞在ログを
+                 もう一度取り込み、6秒後にも再実行して、入場イベント
+                 が届かなかった（強制終了など）場合でも同じ起動の
+                 うちに自動出席判定まで進める。 */
+              refreshStayLog(plugin);
+              setTimeout(function(){
+                drainPendingFenceFixes(plugin);
+                refreshStayLog(plugin);
+              }, 6000);
+            }
           }, function(){
             nativeGeoStarting = false;
           });
