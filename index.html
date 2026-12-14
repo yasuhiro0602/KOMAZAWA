@@ -18550,8 +18550,8 @@ function __splitGrading(rows){
         var t = ev.target;
         if (!t || !t.closest) return;
         var row = t.closest("[data-dash-user]");
-        if (row){ dashUserUid = row.getAttribute("data-dash-user"); renderDash(); var v = document.getElementById("view-admin-dash"); if (v) v.scrollTop = 0; return; }
-        if (t.id === "dash-user-back"){ dashUserUid = null; renderDash(); return; }
+        if (row){ dashUserUid = row.getAttribute("data-dash-user"); dashCalReset(dashUserUid); renderDash(); var v = document.getElementById("view-admin-dash"); if (v) v.scrollTop = 0; return; }
+        if (t.id === "dash-user-back"){ dashUserUid = null; dashCalReset(null); renderDash(); return; }
         var pb = t.closest("[data-dash-period]");
         if (pb){ dashPeriod = pb.getAttribute("data-dash-period"); renderDash(); }
       });
@@ -18559,6 +18559,64 @@ function __splitGrading(rows){
          表示するのは統計ローダーが既に集めている項目だけ（メールは
          レコードに含まれている場合のみ行を出す。新規の収集はしない）。 */
       var dashUserUid = null;
+      /* master52: ダッシュボード詳細専用の時間割取得状態。admu（ユーザー
+         検索）とは state/setter を分ける（__fbSetDashUser /
+         __fbSetDashStateCal）ので、相互に干渉しない。 */
+      var dashCalState = { uid: null, profile: undefined, userRequested: false, stateCal: undefined, stateCalDenied: false, stateCalRequested: false };
+      function dashCalReset(uid){
+        dashCalState = { uid: uid, profile: undefined, userRequested: false, stateCal: undefined, stateCalDenied: false, stateCalRequested: false };
+      }
+      window.__fbSetDashUser = function(uid, data){
+        if (!dashUserUid || uid !== dashUserUid) return;
+        dashCalState.profile = (typeof data === "undefined") ? "error" : data;
+        renderDash();
+      };
+      window.__fbSetDashStateCal = function(uid, data){
+        if (!dashUserUid || uid !== dashUserUid) return;
+        if (data && data.denied){ dashCalState.stateCal = null; dashCalState.stateCalDenied = true; }
+        else dashCalState.stateCal = data || null;
+        renderDash();
+      };
+      function dashCalSectionHTML(u){
+        if (dashCalState.uid !== u.uid) dashCalReset(u.uid);
+        var st = dashCalState;
+        if (st.profile === undefined){
+          if (!st.userRequested && typeof window.__fbLoadDashUser === "function"){
+            st.userRequested = true;
+            try { window.__fbLoadDashUser(u.uid); } catch (e) { st.profile = "error"; }
+          }
+          if (st.profile === undefined) return '<p class="adm-note">読み込み中…</p>';
+        }
+        if (st.profile === "error") return '<p class="adm-note">時間割を読み込めませんでした。通信環境を確認してください。</p>';
+        var p = st.profile;
+        var cal = p && p.sharedCal;
+        if (cal && (cal.tt || []).length){
+          var shim = { name: p.displayName || p.username || u.displayName || "", _cal: cal };
+          return '<p class="adm-note" style="margin-bottom:6px">本人が共有している時間割です。</p>' + friendWeekGridHTML(shim);
+        }
+        /* 共有が無い／共有オフの場合は、本人の端末間同期データから運営
+           だけが確認する（admu 詳細と同じ優先順位・管理者専用読み取り）。 */
+        if (st.stateCal === undefined){
+          if (!st.stateCalRequested && typeof window.__fbLoadDashStateCal === "function"){
+            st.stateCalRequested = true;
+            try { window.__fbLoadDashStateCal(u.uid); } catch (e) { st.stateCal = null; }
+          }
+          if (st.stateCal === undefined) return '<p class="adm-note">読み込み中…</p>';
+        }
+        var sc = st.stateCal;
+        if (sc && (sc.tt || []).length){
+          var tt = sc.tt.map(function(t){
+            var c = (typeof byCode === "function") ? byCode(t.code) : null;
+            return { code: t.code, name: t.name || (c ? dispTitle(c) : t.code), day: t.day, period: t.period, room: t.room || (c && c.room) || "" };
+          });
+          var shim2 = { name: (p && (p.displayName || p.username)) || u.displayName || "", _cal: { tt: tt, ov: sc.ov || [] } };
+          return '<p class="adm-note" style="margin-bottom:6px">同期データから表示しています（運営のみ・本人は共有していません）</p>' + friendWeekGridHTML(shim2);
+        }
+        if (st.stateCalDenied) return '<p class="adm-note">時間割は共有されていません。</p><div class="adm-hint">同期データから時間割を確認するには、Firestore ルール v9 の公開が必要です。</div>';
+        if (u.shareOff) return '<p class="adm-note">本人は共有をオフにしており、同期データにも表示できる時間割がありません。</p>';
+        if (!u.hasCal) return '<p class="adm-note">時間割は共有されておらず、同期データにも表示できる時間割がありません。</p>';
+        return '<p class="adm-note">表示できる時間割データがありません。</p>';
+      }
       function dashUserDetailHTML(s, users){
         var u = null;
         users.forEach(function(x){ if (x.uid === dashUserUid) u = x; });
@@ -18598,6 +18656,7 @@ function __splitGrading(rows){
             h += line("使用時間（1利用日あたり）", dashFmtDur(totD / dCntD));
           }
         }
+        h += '<div><div class="adm-sec-t">時間割</div>' + dashCalSectionHTML(u) + '</div>';
         return h + '</div>';
       }
       /* master46: 計測の期間切替（今日／今週／今月／全期間）。
@@ -32219,6 +32278,91 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
           }
         };
 
+        /* master52：管理ダッシュボードのユーザー詳細専用 — 対象ユーザーの
+           users ドキュメントを1件だけ引き、sharedCal を本体側
+           （__fbSetDashUser）へ渡す。__fbLoadAdminUser と同じ読みだが、
+           受け口がダッシュボード専用（admu の state と干渉しない）。 */
+        window.__fbLoadDashUser = async (uid) => {
+          const done = (data) => {
+            if (typeof window.__fbSetDashUser === "function") {
+              try { window.__fbSetDashUser(uid, data); } catch (e) { /* 本体側の失敗を伝播させない */ }
+            }
+          };
+          if (!window.__fbAccount || !uid) { done(null); return; }
+          try {
+            const snap = await getDoc(doc(db, "users", uid));
+            if (!snap.exists()) { done(null); return; }
+            const v = snap.data() || {};
+            done({
+              uid: uid, username: v.username || "", displayName: v.displayName || "",
+              photoURL: v.photoURL || "", role: v.role || "", badge: v.badge || "",
+              grade: v.grade || 0, faculty: v.faculty || "", department: v.department || "",
+              sharedCal: v.sharedCal || null
+            });
+          } catch (e) {
+            console.warn("管理用ユーザー情報の読み込みに失敗しました", e);
+            done(undefined);
+          }
+        };
+
+        /* master52：管理ダッシュボード詳細専用 — 共有オフ／未共有のユーザーの
+           時間割を、本人の端末間同期データ（users/{uid}/private/state の
+           fullstate）から読み、配置だけを本体側（__fbSetDashStateCal）へ
+           渡す。__fbLoadAdminStateCal と同じ抽出・同じ denied 契約
+           （管理者でなければ読み取り自体を行わない）。 */
+        window.__fbLoadDashStateCal = async (uid) => {
+          const done = (data) => {
+            if (typeof window.__fbSetDashStateCal === "function") {
+              try { window.__fbSetDashStateCal(uid, data); } catch (e) { /* 本体側の失敗を伝播させない */ }
+            }
+          };
+          if (!window.__fbAccount || window.__fbAccount.role !== "admin" || !uid) { done(null); return; }
+          try {
+            const snap = await getDoc(doc(db, "users", uid, "private", "state"));
+            if (!snap.exists()) { done(null); return; }
+            const v = snap.data() || {};
+            let st = null;
+            try { st = v.fullstate ? JSON.parse(v.fullstate) : null; } catch (e) { st = null; }
+            if (!st || !st.placed) { done(null); return; }
+            const ovMap = {};
+            Object.keys(st.ov || {}).forEach((k) => {
+              const pp = String(k).split("|");
+              if (pp.length === 4) ovMap[pp[0] + "|" + pp[2] + "|" + pp[3]] = st.ov[k] || {};
+            });
+            const tt = [];
+            Object.keys(st.placed || {}).forEach((key) => {
+              if (!st.placed[key]) return;
+              const parts = String(key).split("|");
+              if (parts.length !== 3) return;
+              const code = parts[0];
+              const day = parseInt(parts[1], 10);
+              const period = parseInt(parts[2], 10);
+              if (!code || isNaN(day) || isNaN(period)) return;
+              const o = ovMap[key] || {};
+              tt.push({ code: code, name: o.t || "", day: day, period: period, room: o.r || "" });
+            });
+            const ov = [];
+            const base = new Date(); base.setHours(0, 0, 0, 0);
+            for (let off = -14; off <= 14; off++) {
+              const dt = new Date(base.getFullYear(), base.getMonth(), base.getDate() + off);
+              const ds = dt.getFullYear() + "-" + String(dt.getMonth() + 1).padStart(2, "0") + "-" + String(dt.getDate()).padStart(2, "0");
+              const byDate = (st.dateOv || {})[ds];
+              if (byDate) {
+                Object.keys(byDate).forEach((code) => {
+                  const o = byDate[code]; if (!o) return;
+                  if (o.type === "cancel") ov.push({ date: ds, code: code, type: "cancel" });
+                  else if (o.type === "room") ov.push({ date: ds, code: code, type: "room", room: o.room || "" });
+                });
+              }
+            }
+            done(tt.length ? { tt: tt, ov: ov } : null);
+          } catch (e) {
+            if (e && e.code === "permission-denied") { done({ denied: true }); return; }
+            console.warn("管理用同期データの読み込みに失敗しました", e);
+            done(null);
+          }
+        };
+
         /* ---------- 時間割共有の実同期ブリッジ（第23弾） ----------
            公開先は自分の users/{uid} の sharedCal フィールド（ルール v5：
            書込は本人のみ、読取はログイン中なら可）。マスターオフ時は
@@ -32498,7 +32642,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
               users.push({
                 uid: d.id, username: v.username || "", displayName: v.displayName || "",
                 role: v.role || "", grade: v.grade || 0, faculty: v.faculty || "", department: v.department || "",
-                hasCal: !!v.sharedCal, createdAt: tsToMs(v.createdAt),
+                hasCal: !!v.sharedCal, shareOff: v.shareOff === true, createdAt: tsToMs(v.createdAt),
                 gradeAtSignup: v.gradeAtSignup || 0, gradeAtSignupSource: v.gradeAtSignupSource || "",
                 ttDone: !!v.ttDone, ttDoneAt: tsToMs(v.ttDoneAt)
               });

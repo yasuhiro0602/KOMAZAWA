@@ -50,6 +50,16 @@ import UIKit
 ///   first registered — JS only treats "no events today" as proven
 ///   absence when monitoring predates today and authorization is
 ///   "always"; anything indeterminate records nothing).
+/// - master52 (2026-12-14): crash unification. The master51
+///   speculative hardening of the CLMonitor layer (lock-guarded
+///   state, single-flight creation, generation guards, sync
+///   coalescing, stream-failure session disable, deferred start,
+///   crash-loop kill switch, main-queue hop in getMonitorState) is
+///   REMOVED; the layer is aligned section by section to Sophia
+///   round57/58, whose Swift builds and is stable on device.
+///   Komazawa-only parts (durable pending queue, stay-event log,
+///   checkFenceStates, multi-fence conditions) are kept, structured
+///   like Sophia's nearest equivalents.
 /// - `startUpdatingLocation` is never called anywhere in this plugin.
 /// - `requestCurrentFix` (Komazawa master42, 2026-12-12) lets JS ask
 ///   for the same one-shot fix on demand — used when the map tab
@@ -90,6 +100,18 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
     private let defaultsStayEventsKey = "campusFence.stayEvents.v1"
     private let defaultsMonitoringSinceKey = "campusFence.monitoringSince.v1"
     private let defaultsInsideKey = "campusFence.insideByRegion.v1"
+    private let defaultsSLCKey = "campusFence.slc.v1"
+    private let defaultsMonitorKey = "campusFence.clmonitor.v1"
+
+    /// True while Significant Location Change monitoring is running in
+    /// this process (Sophia round54 shape). The persisted flag
+    /// (defaultsSLCKey) records that it should be restored on relaunch.
+    private var slcActive = false
+
+    /// True while the CLMonitor layer has been started in this process
+    /// (Sophia round55 shape); the persisted flag (defaultsMonitorKey)
+    /// records that it should be restored on relaunch.
+    private var monitorActive = false
 
     private let manager = CLLocationManager()
     private var managerReady = false
@@ -135,12 +157,6 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
     /// run 49257358533.)
     private var monitorHelperHolder: Any?
     private let monitorName = "mikata.campus.fence.monitor"
-    /// master51 crash-loop guard for the CLMonitor layer: process
-    /// starts that reach helper creation are counted; surviving
-    /// 20 s resets the counter (see monitorHelper()).
-    private let defaultsCLMonStartsKey = "campusFence.clmon.starts.v1"
-    private var clMonitorSessionDisabled = false
-    private var clMonitorGuardScheduled = false
 
     /// One-shot fix state (at most one requestLocation in flight).
     private var fixInFlight = false
@@ -207,6 +223,8 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
                 self.manager.requestAlwaysAuthorization()
             }
             let monitoring = self.startMonitoring(regions: regions)
+            self.startSLCIfAppropriate()
+            self.startMonitorIfAppropriate()
             // If we are already inside a fence, that counts as an entry.
             for region in self.monitoredRegions(ours: regions) {
                 self.manager.requestState(for: region)
@@ -228,13 +246,8 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
             for region in self.manager.monitoredRegions where ids.contains(region.identifier) {
                 self.manager.stopMonitoring(for: region)
             }
-            self.stopSignificantLocationMonitoring()
-            if #available(iOS 17, *) {
-                // master51: never create a helper just to tear down.
-                if let helper = self.monitorHelperHolder as? CampusMonitorHelper {
-                    helper.stopAndRemove(ids: Array(ids))
-                }
-            }
+            self.stopSLC()
+            self.stopMonitor()
             UserDefaults.standard.removeObject(forKey: self.defaultsPendingKey)
             UserDefaults.standard.removeObject(forKey: self.defaultsEntriesKey)
             UserDefaults.standard.removeObject(forKey: self.defaultsMonitoringSinceKey)
@@ -407,37 +420,37 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
 
     /// master50 (round55 port): the newest CLMonitor lastEvent
     /// across all fence conditions, as plain values for the JS
-    /// reconcileMonitorState. The records themselves are computed
-    /// by CampusMonitorHelper.fetchRecords (the same values
-    /// retroCheckCLMonitor consumes); this method only picks the
-    /// newest one. Pre-iOS 17 / no fences: state "unknown".
+    /// reconcileMonitorState. Sophia round55/57 shape: called
+    /// directly (no queue hop — the master51 main-queue hop is
+    /// removed), it (re)starts the monitor layer if appropriate and
+    /// reports "unknown" unless fences are enabled and permission
+    /// is Always. The records themselves are computed by
+    /// CampusMonitorHelper.fetchRecords; this method only picks
+    /// the newest one. Pre-iOS 17: state "unknown".
     @objc func getMonitorState(_ call: CAPPluginCall) {
-        // master51: hop to the main queue like every other plugin
-        // method. The master50 version ran on Capacitor's plugin
-        // thread and touched monitorHelperHolder / created the
-        // helper from there, racing the main-queue call sites.
-        DispatchQueue.main.async { [weak self] in
-            guard let self = self else { return call.resolve(["state": "unknown"]) }
-            if #available(iOS 17.0, *) {
-                let regions = self.persistedRegions()
-                guard !regions.isEmpty, let helper = self.monitorHelper() else {
-                    call.resolve(["state": "unknown"]); return
-                }
-                helper.sync(conditions: self.monitorConditions(regions: regions))
-                helper.fetchRecords { records in
-                    var best: (id: String, state: String, timeMs: Int)? = nil
-                    for rec in records {
-                        if best == nil || rec.timeMs > best!.timeMs { best = rec }
-                    }
-                    if let b = best {
-                        call.resolve(["state": b.state, "time": Double(b.timeMs), "regionId": b.id])
-                    } else {
-                        call.resolve(["state": "unknown"])
-                    }
-                }
-            } else {
-                call.resolve(["state": "unknown"])
+        if #available(iOS 17.0, *) {
+            startMonitorIfAppropriate()
+            guard UserDefaults.standard.bool(forKey: defaultsEnabledKey),
+                  manager.authorizationStatus == .authorizedAlways else {
+                return call.resolve(["state": "unknown"])
             }
+            let conditions = monitorConditions(regions: persistedRegions())
+            guard !conditions.isEmpty else {
+                return call.resolve(["state": "unknown"])
+            }
+            monitorHelper().fetchRecords(conditions: conditions) { records in
+                var best: (id: String, state: String, timeMs: Int)? = nil
+                for rec in records {
+                    if best == nil || rec.timeMs > best!.timeMs { best = rec }
+                }
+                if let b = best {
+                    call.resolve(["state": b.state, "time": Double(b.timeMs), "regionId": b.id])
+                } else {
+                    call.resolve(["state": "unknown"])
+                }
+            }
+        } else {
+            call.resolve(["state": "unknown"])
         }
     }
 
@@ -519,6 +532,14 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
         let regions = persistedRegions()
         guard !regions.isEmpty else { return }
         _ = startMonitoring(regions: regions)
+        // SLC / CLMonitor were running before this process died:
+        // restore them too (Sophia round54/55 shape).
+        if UserDefaults.standard.bool(forKey: defaultsSLCKey) {
+            startSLCIfAppropriate()
+        }
+        if UserDefaults.standard.bool(forKey: defaultsMonitorKey) {
+            startMonitorIfAppropriate()
+        }
         if requestState {
             for region in monitoredRegions(ours: regions) {
                 manager.requestState(for: region)
@@ -539,8 +560,6 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
             manager.startMonitoring(for: region)
             count += 1
         }
-        startSignificantLocationMonitoring()
-        syncCLMonitor(regions: regions)
         return count
     }
 
@@ -570,30 +589,10 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
     }
 
     @available(iOS 17.0, *)
-    private func monitorHelper() -> CampusMonitorHelper? {
+    private func monitorHelper() -> CampusMonitorHelper {
         if let existing = monitorHelperHolder as? CampusMonitorHelper {
             return existing
         }
-        // master51 crash-loop guard: if the process keeps dying
-        // shortly after CLMonitor creation, stop creating it. The
-        // counter lives in UserDefaults, is incremented once per
-        // process (at first creation), and is reset by a 20 s
-        // survival timer; >3 short-lived starts disable the layer
-        // for this session only. Region monitoring (the primary
-        // layer) is unaffected either way.
-        let startsKey = defaultsCLMonStartsKey
-        if clMonitorSessionDisabled {
-            scheduleCLMonitorGuardReset(startsKey: startsKey)
-            return nil
-        }
-        let starts = UserDefaults.standard.integer(forKey: startsKey) + 1
-        UserDefaults.standard.set(starts, forKey: startsKey)
-        if starts > 3 {
-            clMonitorSessionDisabled = true
-            scheduleCLMonitorGuardReset(startsKey: startsKey)
-            return nil
-        }
-        scheduleCLMonitorGuardReset(startsKey: startsKey)
         let helper = CampusMonitorHelper(name: monitorName)
         helper.onEvent = { [weak self] kind, regionId, timeMs in
             guard let self = self else { return }
@@ -611,48 +610,48 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
         return helper
     }
 
-    private func scheduleCLMonitorGuardReset(startsKey: String) {
-        if clMonitorGuardScheduled { return }
-        clMonitorGuardScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 20) {
-            UserDefaults.standard.set(0, forKey: startsKey)
+    /// Starts CLMonitor alongside the fences when attendance is
+    /// enabled and the app holds authorizedAlways (background
+    /// relaunch and record keeping need Always; under WhenInUse
+    /// the fences + requestState fallback already cover the
+    /// launch path). Sophia round55 shape.
+    private func startMonitorIfAppropriate() {
+        guard UserDefaults.standard.bool(forKey: defaultsEnabledKey) else { return }
+        guard manager.authorizationStatus == .authorizedAlways else { return }
+        guard !monitorActive else { return }
+        if #available(iOS 17.0, *) {
+            monitorActive = true
+            UserDefaults.standard.set(true, forKey: defaultsMonitorKey)
+            monitorHelper().start(conditions: monitorConditions(regions: persistedRegions()))
         }
     }
 
-    /// Hands the current fence set to the helper, which (re)adds
-    /// any missing conditions and consumes the event stream.
-    private func syncCLMonitor(regions: [PluginCallResultData]) {
+    private func stopMonitor() {
+        UserDefaults.standard.set(false, forKey: defaultsMonitorKey)
+        monitorActive = false
         if #available(iOS 17.0, *) {
-            let conditions = monitorConditions(regions: regions)
-            // master51: deferred start — CLMonitor setup runs a
-            // few seconds after registration, never inside the
-            // launch burst, and never if the crash-loop guard has
-            // disabled the layer for this session.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
-                guard let self = self else { return }
-                if #available(iOS 17.0, *) {
-                    self.monitorHelper()?.sync(conditions: conditions)
-                }
+            if let helper = monitorHelperHolder as? CampusMonitorHelper {
+                helper.stop(ids: persistedRegions().map { $0["id"] as? String ?? "campus" })
             }
         }
+        monitorHelperHolder = nil
     }
 
-    /// Retroactive recovery: for each fence, compare the system's
-    /// recorded last event (fetched by the helper, delivered here
-    /// as plain values on the main queue) with our own durable
-    /// last-entry time. A satisfied lastEvent NEWER than anything
-    /// we handled is an entry that happened while the app was
-    /// terminated and was never delivered -> replay it with its
-    /// own timestamp. Limit (documented by Apple): changes the
-    /// system has not yet processed are not reflected in lastEvent,
-    /// so this is a best-effort recovery, not a guarantee.
+    /// Retroactive recovery (Komazawa-only, kept): for each fence,
+    /// compare the system's recorded last event (fetched by the
+    /// helper, delivered here as plain values on the main queue)
+    /// with our own durable last-entry time. A satisfied lastEvent
+    /// NEWER than anything we handled is an entry that happened
+    /// while the app was terminated and was never delivered ->
+    /// replay it with its own timestamp. Limit (documented by
+    /// Apple): changes the system has not yet processed are not
+    /// reflected in lastEvent, so this is a best-effort recovery,
+    /// not a guarantee.
     private func retroCheckCLMonitor() {
         if #available(iOS 17.0, *) {
             let regions = persistedRegions()
             guard !regions.isEmpty else { return }
-            guard let helper = monitorHelper() else { return }
-            helper.sync(conditions: monitorConditions(regions: regions))
-            helper.fetchRecords { [weak self] records in
+            monitorHelper().fetchRecords(conditions: monitorConditions(regions: regions)) { [weak self] records in
                 guard let self = self else { return }
                 for rec in records {
                     guard rec.state == "satisfied" else { continue }
@@ -668,22 +667,87 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
         }
     }
 
-    /// master47: Significant Location Change runs alongside region
-    /// monitoring while fences are enabled. SLC wakes the app on
-    /// large movements (~500 m or more, cell-tower based) and — where
-    /// iOS allows it — relaunches a terminated app, covering journeys
-    /// where a region event was missed. It is not a continuous update
-    /// stream: no `startUpdatingLocation`, and the location arrow
-    /// does not stay lit. Stopped by `unregisterFences`.
-    private func startSignificantLocationMonitoring() {
-        let status = manager.authorizationStatus
-        guard status == .authorizedAlways || status == .authorizedWhenInUse else { return }
+    // MARK: - Significant Location Change (master47; Sophia round54 shape)
+
+    /// Starts SLC monitoring when attendance is enabled and the app
+    /// holds authorizedAlways. Under WhenInUse SLC is deliberately
+    /// NOT started: it cannot relaunch a terminated app in that
+    /// state, so it would add nothing over the fences; it starts
+    /// automatically from locationManagerDidChangeAuthorization if
+    /// the user upgrades to Always later.
+    private func startSLCIfAppropriate() {
+        guard UserDefaults.standard.bool(forKey: defaultsEnabledKey) else { return }
+        guard manager.authorizationStatus == .authorizedAlways else { return }
         guard CLLocationManager.significantLocationChangeMonitoringAvailable() else { return }
-        manager.startMonitoringSignificantLocationChanges()
+        if !slcActive {
+            manager.startMonitoringSignificantLocationChanges()
+            slcActive = true
+        }
+        UserDefaults.standard.set(true, forKey: defaultsSLCKey)
     }
 
-    private func stopSignificantLocationMonitoring() {
-        manager.stopMonitoringSignificantLocationChanges()
+    private func stopSLC() {
+        if slcActive {
+            manager.stopMonitoringSignificantLocationChanges()
+            slcActive = false
+        }
+        UserDefaults.standard.set(false, forKey: defaultsSLCKey)
+    }
+
+    /// Handles a location delivered by SLC (i.e. NOT by the one-shot
+    /// requestLocation machinery). Sophia round54 contract: stale
+    /// cached locations (>10 min) say nothing about being here now,
+    /// and a delivery duplicating the newest stored fix (within
+    /// 2 min — a fence entry and an SLC delivery for the same
+    /// arrival typically land seconds apart) is dropped.
+    /// Komazawa adaptation (flagged): the "stored fix" is the
+    /// durable pending-fix queue, and fence containment routes the
+    /// fix into the stay log — inside a fence it is persisted as
+    /// that fence's entry (event-time stamped) and delivered as its
+    /// fix; outside every fence it closes any open stay (exit
+    /// evidence, master48) and is delivered as a "manual" update.
+    private func handleSLCLocation(_ location: CLLocation) {
+        if location.horizontalAccuracy < 0 { return }
+        if Date().timeIntervalSince(location.timestamp) > 600 { return }
+        let tsMs = Int(location.timestamp.timeIntervalSince1970 * 1000)
+        if let lastFix = loadPendingFixes().last,
+           let lastTs = Self.doubleValue(lastFix["time"]),
+           abs(Double(tsMs) - lastTs) <= 120000 {
+            return // a fence fix for this arrival is already stored
+        }
+        var containingId: String? = nil
+        for dict in persistedRegions() {
+            guard let lat = Self.doubleValue(dict["latitude"] ?? dict["lat"]),
+                  let lon = Self.doubleValue(dict["longitude"] ?? dict["lon"]),
+                  let radius = Self.doubleValue(dict["radius"] ?? dict["radiusM"]) else { continue }
+            let centre = CLLocation(latitude: lat, longitude: lon)
+            if location.distance(from: centre) <= radius {
+                containingId = (dict["id"] as? String) ?? "campus"
+                break
+            }
+        }
+        var fix: PluginCallResultData = [
+            "latitude": location.coordinate.latitude,
+            "longitude": location.coordinate.longitude,
+            "accuracy": location.horizontalAccuracy,
+            "time": NSNumber(value: tsMs)
+        ]
+        if let regionId = containingId {
+            persistEntry(regionId: regionId, at: location.timestamp)
+            fix["regionId"] = regionId
+            fix["entryTime"] = NSNumber(value: tsMs)
+        } else {
+            let inside = UserDefaults.standard.dictionary(forKey: defaultsInsideKey) as? [String: Bool] ?? [:]
+            for (id, isIn) in inside where isIn {
+                handleExit(regionId: id)
+            }
+            fix["regionId"] = "manual"
+        }
+        if hasListeners("fenceEnter") {
+            notifyListeners("fenceEnter", data: fix)
+        } else {
+            appendPendingFix(fix)
+        }
     }
 
     private func monitoredRegions(ours regions: [PluginCallResultData]) -> [CLCircularRegion] {
@@ -864,46 +928,9 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
             finishFix(location)
             return
         }
-        // master47: no one-shot in flight -> this delivery is a
-        // Significant Location Change wake. Route it through the
-        // same judgement path as a fence entry.
-        handleSignificantLocationFix(location)
-    }
-
-    /// A Significant Location Change delivery: if the fix falls
-    /// inside a persisted fence it counts as an entry for that fence
-    /// (persisted first, `entryTime` attached, entry-window eligible
-    /// on the JS side); anywhere else it is delivered as a plain
-    /// "manual" position update, which the JS side uses for the
-    /// current-period judgement and the map, exactly like an
-    /// on-demand fix. Stale cached locations delivered when SLC
-    /// (re)starts are ignored.
-    private func handleSignificantLocationFix(_ location: CLLocation) {
-        guard Date().timeIntervalSince(location.timestamp) <= 300 else { return }
-        var containingId: String? = nil
-        for dict in persistedRegions() {
-            guard let lat = Self.doubleValue(dict["latitude"] ?? dict["lat"]),
-                  let lon = Self.doubleValue(dict["longitude"] ?? dict["lon"]),
-                  let radius = Self.doubleValue(dict["radius"] ?? dict["radiusM"]) else { continue }
-            let centre = CLLocation(latitude: lat, longitude: lon)
-            if location.distance(from: centre) <= radius {
-                containingId = (dict["id"] as? String) ?? "campus"
-                break
-            }
-        }
-        if let regionId = containingId {
-            persistEntry(regionId: regionId)
-            fixRegionId = regionId
-        } else {
-            // master48: an SLC fix outside every fence while a region
-            // was marked inside is exit evidence for the stay log.
-            let inside = UserDefaults.standard.dictionary(forKey: defaultsInsideKey) as? [String: Bool] ?? [:]
-            for (id, isIn) in inside where isIn {
-                handleExit(regionId: id)
-            }
-            fixRegionId = "manual"
-        }
-        finishFix(location)
+        // No one-shot request is running, so this delivery came
+        // from Significant Location Change monitoring.
+        if slcActive { handleSLCLocation(location) }
     }
 
     public func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
@@ -934,6 +961,17 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
             // start monitoring the persisted fences now. No requestState
             // here — the JS foreground flow does its own immediate check.
             restoreMonitoringIfNeeded(requestState: false)
+            // An upgrade to Always also unlocks SLC + CLMonitor wake-ups.
+            if status == .authorizedAlways {
+                startSLCIfAppropriate()
+                startMonitorIfAppropriate()
+            }
+        } else if status == .denied || status == .restricted {
+            // SLC cannot work without permission; stop it cleanly.
+            if slcActive {
+                manager.stopMonitoringSignificantLocationChanges()
+                slcActive = false
+            }
         }
     }
 
@@ -962,32 +1000,24 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
 
 /// Owns every CLMonitor interaction for CampusFencePlugin.
 ///
-/// Round-56-style isolation (mirrors Sophia round 56): the
-/// master47/48 inline version put the CLMonitor code inside the
-/// plugin class — an @available async method returning the
-/// CLMonitor actor, called from Task closures, a nested MonitorBox
-/// class holding the monitor with `as?` casts back to it in
-/// plugin methods, and `await monitor.events()` (function-call
-/// parentheses on the `events` async property) — and CI Archive
-/// failed with exit 65 (run 49257358533, 3 failures). Here the
-/// whole surface is one @available class: the monitor is a stored
-/// property (no Any boxing of the monitor itself, no casts), async
-/// work runs in the helper's own internal Tasks, and the plugin
-/// only ever sees plain values (condition geometry in;
-/// kind + regionId + event-time ms, and record state + time out;
-/// always delivered on the main queue).
+/// Round-56-style isolation (mirrors Sophia round 56/57/58, whose
+/// build passes CI and is stable on device): the whole surface is
+/// one @available class — the monitor is a stored property (no Any
+/// boxing of the monitor itself, no casts), async work runs in the
+/// helper's own internal Tasks, and the plugin only ever sees plain
+/// values (condition geometry in; kind + regionId + event-time ms,
+/// and record state + time out; always delivered on the main
+/// queue).
 ///
-/// master51 crash-hardening (2026-12-14): this class is NOT an
-/// actor, and the master50 version mutated `monitor` / `eventsTask`
-/// / `sessionHolder` from several concurrent Tasks plus the main
-/// queue with no synchronisation — a data race on every launch,
-/// when register + state check + JS reconcile fire together. Now
-/// ALL mutable state is guarded by one NSLock: monitor creation is
-/// single-flight, the events subscription is generation-guarded,
-/// sync() coalesces, and repeated stream failures disable the
-/// layer for the session instead of taking the app down. The
-/// CLLocationManager region layer does not depend on this class
-/// and keeps working if the layer is disabled.
+/// master52: Sophia's plain shapes are kept verbatim in structure —
+/// no locks, no single-flight, no generation guards, no failure
+/// counters (the master51 hardening inventions were removed on the
+/// hub's instruction). Komazawa differences, flagged: the helper
+/// manages MULTIPLE conditions (Sophia monitors one campus-center
+/// condition), so `start`/`fetchRecords` take the condition set,
+/// events carry the condition identifier, and `fetchRecords`
+/// returns every condition's lastEvent (Sophia: `fetchLastState`
+/// for the single condition).
 @available(iOS 17.0, *)
 final class CampusMonitorHelper {
     /// Called on the main queue for each monitor event: kind is
@@ -996,113 +1026,76 @@ final class CampusMonitorHelper {
     var onEvent: ((String, String, Int) -> Void)?
 
     private let name: String
-    /// Guards every mutable property below. Held only for brief
-    /// synchronous check-and-set sections — never across an await.
-    private let lock = NSLock()
     private var monitor: CLMonitor?
-    private var creatingTask: Task<CLMonitor, Never>?
-    private var createGeneration = 0
     private var eventsTask: Task<Void, Never>?
-    private var eventsGeneration = 0
-    private var syncTask: Task<Void, Never>?
-    private var pendingConditions: [(id: String, latitude: Double, longitude: Double, radius: Double)]?
-    private var streamFailures = 0
-    private var disabled = false
-    /// CLServiceSession (iOS 18+), boxed as Any so this iOS 17
-    /// class needs no iOS 18-annotated stored property. Only ever
-    /// touched under `lock`.
+    /// CLServiceSession (iOS 18+), boxed as Any so this iOS 17 class
+    /// needs no iOS 18-annotated stored property.
     private var sessionHolder: Any?
 
     init(name: String) {
         self.name = name
     }
 
-    /// (Re)adds any missing fence conditions and starts consuming
-    /// the events stream (once). Safe to call repeatedly and from
-    /// any queue: calls coalesce — the latest conditions win and a
-    /// single sync Task drains them.
-    func sync(conditions: [(id: String, latitude: Double, longitude: Double, radius: Double)]) {
-        startEventsIfNeeded()
-        lock.lock()
-        if disabled { lock.unlock(); return }
-        pendingConditions = conditions
-        if syncTask != nil { lock.unlock(); return }
-        syncTask = Task { [weak self] in
+    /// Creates the monitor (once), registers any missing conditions,
+    /// and starts consuming the events stream. Safe to call repeatedly.
+    func start(conditions: [(id: String, latitude: Double, longitude: Double, radius: Double)]) {
+        if eventsTask != nil { return }
+        eventsTask = Task { [weak self] in
             guard let self = self else { return }
-            await self.runSyncLoop()
-        }
-        lock.unlock()
-    }
-
-    private func runSyncLoop() async {
-        while true {
-            lock.lock()
-            let conditions = pendingConditions
-            pendingConditions = nil
-            if conditions == nil {
-                syncTask = nil
-                lock.unlock()
-                return
-            }
-            lock.unlock()
-            guard let conditions = conditions else { continue }
-            guard let monitor = await ensureMonitor() else {
-                lock.lock()
-                syncTask = nil
-                lock.unlock()
-                return
-            }
-            let ids = await monitor.identifiers
-            for c in conditions where !ids.contains(c.id) {
-                let condition = CLMonitor.CircularGeographicCondition(
-                    center: CLLocationCoordinate2D(latitude: c.latitude, longitude: c.longitude),
-                    radius: max(c.radius, 100))
-                await monitor.add(condition, identifier: c.id)
+            let monitor = await self.ensureMonitor(conditions: conditions)
+            // CLMonitor.Events is a THROWING async sequence: iterating
+            // it requires `try`, and the thrown error must be handled
+            // (round 57 CI: "call can throw, but the error is not
+            // handled"). On error the stream is dead; clear
+            // eventsTask so a later start() can subscribe again.
+            do {
+                for try await event in await monitor.events {
+                    let kind: String
+                    switch event.state {
+                    case .satisfied: kind = "entry"
+                    case .unsatisfied: kind = "exit"
+                    default: continue
+                    }
+                    let timeMs = Int(event.date.timeIntervalSince1970 * 1000)
+                    let regionId = event.identifier
+                    let handler = self.onEvent
+                    DispatchQueue.main.async {
+                        handler?(kind, regionId, timeMs)
+                    }
+                }
+            } catch {
+                self.eventsTask = nil
             }
         }
     }
 
-    /// Stops consuming events and removes the given conditions
-    /// (used by unregisterFences). State is snapshotted under the
-    /// lock and generations are bumped first, so Tasks still in
-    /// flight can neither resurrect the monitor nor clear state
-    /// belonging to a later registration.
-    func stopAndRemove(ids: [String]) {
-        lock.lock()
-        eventsGeneration += 1
-        createGeneration += 1
+    /// Stops consuming events and removes the given conditions.
+    func stop(ids: [String]) {
         eventsTask?.cancel()
         eventsTask = nil
-        syncTask?.cancel()
-        syncTask = nil
-        pendingConditions = nil
-        creatingTask = nil
-        let existing = monitor
-        monitor = nil
-        sessionHolder = nil
-        lock.unlock()
-        if let monitor = existing {
+        if let monitor = monitor {
             Task {
                 for id in ids {
                     await monitor.remove(id)
                 }
             }
         }
+        monitor = nil
+        sessionHolder = nil
     }
 
     /// Reads every registered condition's record and reports each
-    /// lastEvent as (id, state, timeMs) on the main queue. A
-    /// disabled / unavailable layer reports an empty list.
-    func fetchRecords(completion: @escaping ([(id: String, state: String, timeMs: Int)]) -> Void) {
+    /// lastEvent as (id, state, timeMs) on the main queue.
+    /// (Komazawa multi-condition counterpart of Sophia's
+    /// fetchLastState.)
+    func fetchRecords(conditions: [(id: String, latitude: Double, longitude: Double, radius: Double)],
+                      completion: @escaping ([(id: String, state: String, timeMs: Int)]) -> Void) {
         Task { [weak self] in
             guard let self = self else {
                 DispatchQueue.main.async { completion([]) }
                 return
             }
-            guard let monitor = await self.ensureMonitor() else {
-                DispatchQueue.main.async { completion([]) }
-                return
-            }
+            let monitor = await self.ensureMonitor(conditions: conditions)
             let ids = await monitor.identifiers
             var out: [(id: String, state: String, timeMs: Int)] = []
             for id in ids {
@@ -1123,100 +1116,36 @@ final class CampusMonitorHelper {
         }
     }
 
-    private func startEventsIfNeeded() {
-        lock.lock()
-        if disabled || eventsTask != nil { lock.unlock(); return }
-        eventsGeneration += 1
-        let gen = eventsGeneration
-        let task = Task { [weak self] in
-            guard let self = self else { return }
-            guard let monitor = await self.ensureMonitor() else {
-                self.clearEventsTask(generation: gen)
-                return
+    /// Returns the process's single monitor, creating it (and any
+    /// missing conditions, and on iOS 18+ an Always service
+    /// session) if needed.
+    private func ensureMonitor(conditions: [(id: String, latitude: Double, longitude: Double, radius: Double)]) async -> CLMonitor {
+        if let existing = monitor {
+            let ids = await existing.identifiers
+            for c in conditions where !ids.contains(c.id) {
+                await existing.add(Self.condition(c), identifier: c.id)
             }
-            // CLMonitor.Events is a THROWING async sequence: iterating
-            // it requires `try`, and the thrown error must be handled
-            // (Sophia round57, from the real CI log: "call can throw,
-            // but the error is not handled" — the f package's run
-            // 49259152454 failed Archive with the same statement).
-            // On error the stream is dead; the generation-guarded
-            // clearing lets a later start subscribe again, and
-            // repeated failures disable the layer for the session.
-            do {
-                for try await event in await monitor.events {
-                    let kind: String
-                    switch event.state {
-                    case .satisfied: kind = "entry"
-                    case .unsatisfied: kind = "exit"
-                    default: continue
-                    }
-                    let timeMs = Int(event.date.timeIntervalSince1970 * 1000)
-                    let regionId = event.identifier
-                    let handler = self.onEvent
-                    DispatchQueue.main.async {
-                        handler?(kind, regionId, timeMs)
-                    }
-                }
-                self.noteStreamEnded(generation: gen)
-            } catch {
-                self.noteStreamEnded(generation: gen)
+            return existing
+        }
+        if #available(iOS 18.0, *) {
+            // Background event delivery on iOS 18+ expects the app to
+            // hold a service session for Always access.
+            if sessionHolder == nil {
+                sessionHolder = CLServiceSession(authorization: .always)
             }
         }
-        eventsTask = task
-        lock.unlock()
-    }
-
-    private func clearEventsTask(generation gen: Int) {
-        lock.lock()
-        if eventsGeneration == gen { eventsTask = nil }
-        lock.unlock()
-    }
-
-    private func noteStreamEnded(generation gen: Int) {
-        lock.lock()
-        if eventsGeneration == gen { eventsTask = nil }
-        streamFailures += 1
-        if streamFailures >= 3 { disabled = true }
-        lock.unlock()
-    }
-
-    /// Returns the process's single monitor, creating it if
-    /// needed. Single-flight: concurrent callers await the SAME
-    /// creation Task, and the finished monitor is stored only if
-    /// the creation generation is unchanged (a stopAndRemove in
-    /// between wins). Returns nil when the layer is disabled.
-    private func ensureMonitor() async -> CLMonitor? {
-        let task: Task<CLMonitor, Never>
-        let gen: Int
-        lock.lock()
-        if disabled { lock.unlock(); return nil }
-        if let existing = monitor { lock.unlock(); return existing }
-        gen = createGeneration
-        if let creating = creatingTask {
-            task = creating
-        } else {
-            let monitorName = name
-            let t = Task { () -> CLMonitor in
-                return await CLMonitor(monitorName)
-            }
-            creatingTask = t
-            task = t
+        let created = await CLMonitor(name)
+        monitor = created
+        let ids = await created.identifiers
+        for c in conditions where !ids.contains(c.id) {
+            await created.add(Self.condition(c), identifier: c.id)
         }
-        lock.unlock()
-        let created = await task.value
-        lock.lock()
-        if createGeneration == gen && creatingTask != nil {
-            monitor = created
-            creatingTask = nil
-            if #available(iOS 18.0, *) {
-                // Background event delivery on iOS 18+ expects the
-                // app to hold a service session for Always access.
-                if sessionHolder == nil {
-                    sessionHolder = CLServiceSession(authorization: .always)
-                }
-            }
-        }
-        lock.unlock()
         return created
+    }
+
+    private static func condition(_ c: (id: String, latitude: Double, longitude: Double, radius: Double)) -> CLMonitor.CircularGeographicCondition {
+        return CLMonitor.CircularGeographicCondition(
+            center: CLLocationCoordinate2D(latitude: c.latitude, longitude: c.longitude),
+            radius: max(c.radius, 100))
     }
 }
