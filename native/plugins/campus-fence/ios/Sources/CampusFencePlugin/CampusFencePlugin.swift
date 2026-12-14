@@ -16,9 +16,40 @@ import UIKit
 ///   side runs the exact same precise judgement (`geoOnCampusAt`) and
 ///   attendance gate as the foreground path, so the generous fence radius
 ///   never decides attendance by itself.
-/// - Coordinates are used for that single judgement only. They are never
-///   stored on disk (only buffered in memory, capped, until the JS side
-///   collects them) and never sent anywhere.
+/// - Coordinates are used for that single judgement only and are never
+///   sent anywhere. Since master45, a fence entry (timestamp + region
+///   id) and its one-shot fix are persisted in a durable UserDefaults
+///   queue (capped, entries older than 24 h dropped) so an entry that
+///   wakes a TERMINATED app is not lost when the process is suspended
+///   again before JS attaches; the queue is cleared as soon as the JS
+///   side drains it via `getPendingFixes()`. Nothing else is stored.
+/// - master47 (2026-12-14): restart-probability hardening.
+///   (a) Significant Location Change monitoring runs alongside region
+///   monitoring while fences are enabled: an SLC wake delivers a
+///   location with no one-shot in flight, and that fix is routed
+///   through the same persist/deliver path (entry-window eligible
+///   when it falls inside a persisted fence, "manual" otherwise).
+///   (b) `checkFenceStates` lets JS re-ask `requestState` for the
+///   persisted fences on every launch / listener attach, not only
+///   at fresh registration — so a user who force-quit the app and
+///   later reopens it by hand while already inside a fence still
+///   gets an entry + judgement.
+///   Honest limit: per Apple DTS, a user swipe force-quit can set a
+///   flag that blocks ALL background launches (region and SLC
+///   alike); there is no documented workaround. These measures
+///   maximise the chance of a wake where iOS allows one, and the
+///   requestState fallback covers the manual-reopen case.
+/// - master48 (2026-12-14): start-time attendance semantics. The JS
+///   judgement is anchored at each period's start time, so it needs
+///   a durable timestamped record of exits as well as entries:
+///   regions now notify on exit, CLMonitor unsatisfy and SLC
+///   outside-fixes feed the same exit path, and every entry/exit is
+///   appended to a stay-event log (`campusFence.stayEvents.v1`) that
+///   JS pulls via `getStayEvents` together with the authorization,
+///   the registered flag and `monitoringSince` (when monitoring was
+///   first registered — JS only treats "no events today" as proven
+///   absence when monitoring predates today and authorization is
+///   "always"; anything indeterminate records nothing).
 /// - `startUpdatingLocation` is never called anywhere in this plugin.
 /// - `requestCurrentFix` (Komazawa master42, 2026-12-12) lets JS ask
 ///   for the same one-shot fix on demand — used when the map tab
@@ -42,6 +73,8 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
         CAPPluginMethod(name: "registerFences", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "unregisterFences", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getPendingFixes", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "checkFenceStates", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getStayEvents", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getAuthorizationStatus", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "requestCurrentFix", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openAppSettings", returnType: CAPPluginReturnPromise),
@@ -50,13 +83,42 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
 
     private let defaultsRegionsKey = "campusFence.regions.v1"
     private let defaultsEnabledKey = "campusFence.enabled.v1"
+    private let defaultsPendingKey = "campusFence.pendingFixes.v1"
+    private let defaultsEntriesKey = "campusFence.pendingEntries.v1"
+    private let defaultsLastEntryKey = "campusFence.lastEntryByRegion.v1"
+    private let defaultsStayEventsKey = "campusFence.stayEvents.v1"
+    private let defaultsMonitoringSinceKey = "campusFence.monitoringSince.v1"
+    private let defaultsInsideKey = "campusFence.insideByRegion.v1"
 
     private let manager = CLLocationManager()
     private var managerReady = false
 
-    /// Fixes that arrived while no JS listener was attached yet
-    /// (terminated-app relaunch). In memory only, capped at 5.
-    private var pendingFixes: [PluginCallResultData] = []
+    /// Entry timestamps (epoch seconds) by region id for the entry
+    /// whose one-shot fix is currently in flight, so the finished fix
+    /// can carry `entryTime` for the JS attendance-window judgement.
+    private var pendingEntryTimes: [String: Double] = [:]
+
+    /// Last time a requestState-derived (.inside) entry was acted on,
+    /// per region id (master47). At launch, load() + registerFences +
+    /// the JS checkFenceStates call all ask requestState within
+    /// seconds of each other; without this throttle one "already
+    /// inside" answer would produce several identical entries.
+    private var lastStateEntryAt: [String: Double] = [:]
+
+    /// Last time ANY entry source (region crossing, state answer,
+    /// CLMonitor event, retroactive replay) started a fix, per
+    /// region id (master47). Several sources can report the same
+    /// physical entry within seconds; one fix serves them all.
+    private var lastEntryHandledAt: [String: Double] = [:]
+
+    /// Exit counterparts (master48): last exit acted on per region,
+    /// and last requestState-derived (.outside) exit per region.
+    private var lastExitHandledAt: [String: Double] = [:]
+    private var lastStateExitAt: [String: Double] = [:]
+
+    /// CLMonitor holder (iOS 17+ only; kept as Any so the property
+    /// itself needs no availability annotation on iOS 15/16).
+    private var monitorBox: Any?
 
     /// One-shot fix state (at most one requestLocation in flight).
     private var fixInFlight = false
@@ -106,6 +168,14 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
             // Persist so a terminated app can restore monitoring on relaunch.
             UserDefaults.standard.set(regions, forKey: self.defaultsRegionsKey)
             UserDefaults.standard.set(true, forKey: self.defaultsEnabledKey)
+            // master48: remember when fence monitoring was FIRST
+            // registered; the JS absence rule (c) requires it to
+            // predate today. Cleared by unregisterFences.
+            if UserDefaults.standard.object(forKey: self.defaultsMonitoringSinceKey) == nil {
+                UserDefaults.standard.set(
+                    NSNumber(value: Int(Date().timeIntervalSince1970 * 1000)),
+                    forKey: self.defaultsMonitoringSinceKey)
+            }
 
             let status = self.manager.authorizationStatus
             if status == .notDetermined {
@@ -136,7 +206,16 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
             for region in self.manager.monitoredRegions where ids.contains(region.identifier) {
                 self.manager.stopMonitoring(for: region)
             }
-            self.pendingFixes.removeAll()
+            self.stopSignificantLocationMonitoring()
+            if #available(iOS 17, *) {
+                self.removeCLMonitorConditions(ids: ids)
+            }
+            UserDefaults.standard.removeObject(forKey: self.defaultsPendingKey)
+            UserDefaults.standard.removeObject(forKey: self.defaultsEntriesKey)
+            UserDefaults.standard.removeObject(forKey: self.defaultsMonitoringSinceKey)
+            UserDefaults.standard.removeObject(forKey: self.defaultsInsideKey)
+            self.pendingEntryTimes.removeAll()
+            self.lastStateEntryAt.removeAll()
             call.resolve(["status": Self.authString(self.manager.authorizationStatus)])
         }
     }
@@ -144,9 +223,160 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
     @objc func getPendingFixes(_ call: CAPPluginCall) {
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return call.resolve(["fixes": []]) }
-            let fixes = self.pendingFixes
-            self.pendingFixes.removeAll()
+            let fixes = self.loadPendingFixes()
+            UserDefaults.standard.removeObject(forKey: self.defaultsPendingKey)
             call.resolve(["fixes": fixes])
+        }
+    }
+
+    /// master47: JS asks this on every launch / listener attach.
+    /// Re-runs the state query for fences restored from UserDefaults
+    /// (plain relaunch, or a manual reopen after a force-quit), not
+    /// only at fresh registration. An `.inside` answer flows through
+    /// `didDetermineState` -> `handleEntry`, exactly like a real
+    /// entry crossing: the entry is persisted first, then the
+    /// one-shot fix is delivered or queued for the JS drain.
+    @objc func checkFenceStates(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else { return call.resolve(["status": "unknown"]) }
+            self.ensureManager()
+            self.restoreMonitoringIfNeeded(requestState: true)
+            if #available(iOS 17, *) {
+                self.retroCheckCLMonitor()
+            }
+            call.resolve(["status": Self.authString(self.manager.authorizationStatus)])
+        }
+    }
+
+    // MARK: - Durable pending queue (master45)
+
+    /// Fixes buffered for JS, persisted in UserDefaults so they
+    /// survive process termination/suspension. Capped at 10; entries
+    /// whose fix time is older than 24 h are dropped on read/write.
+    private func loadPendingFixes() -> [PluginCallResultData] {
+        let raw = UserDefaults.standard.array(forKey: defaultsPendingKey) as? [PluginCallResultData] ?? []
+        let cutoff = Date().timeIntervalSince1970 * 1000 - 24 * 3600 * 1000
+        return raw.filter { fix in
+            guard let t = Self.doubleValue(fix["time"]) else { return false }
+            return t >= cutoff
+        }
+    }
+
+    private func appendPendingFix(_ fix: PluginCallResultData) {
+        var fixes = loadPendingFixes()
+        fixes.append(fix)
+        if fixes.count > 10 {
+            fixes.removeFirst(fixes.count - 10)
+        }
+        UserDefaults.standard.set(fixes, forKey: defaultsPendingKey)
+    }
+
+    /// Persists the entry event itself (region id + timestamp) BEFORE
+    /// the one-shot fix starts, so even a fix that never completes
+    /// leaves a durable record of the entry.
+    private func persistEntry(regionId: String) {
+        persistEntry(regionId: regionId, at: Date())
+    }
+
+    /// Entry persistence with an explicit event time (master47:
+    /// CLMonitor retroactive replay passes the recorded event date,
+    /// not "now"). Also updates the durable per-region last-entry
+    /// store the CLMonitor comparison reads.
+    private func persistEntry(regionId: String, at date: Date) {
+        let now = date.timeIntervalSince1970
+        pendingEntryTimes[regionId] = now
+        var entries = UserDefaults.standard.array(forKey: defaultsEntriesKey) as? [PluginCallResultData] ?? []
+        entries.append(["regionId": regionId, "time": NSNumber(value: Int(now * 1000))])
+        if entries.count > 20 {
+            entries.removeFirst(entries.count - 20)
+        }
+        UserDefaults.standard.set(entries, forKey: defaultsEntriesKey)
+        var last = UserDefaults.standard.dictionary(forKey: defaultsLastEntryKey) as? [String: Double] ?? [:]
+        last[regionId] = now
+        UserDefaults.standard.set(last, forKey: defaultsLastEntryKey)
+        // master48: the stay-event log is the JS judgement's source;
+        // the entry goes there with the same (possibly retro) time.
+        appendStayEvent(kind: "in", regionId: regionId, at: date)
+    }
+
+    private func lastHandledEntryTime(regionId: String) -> Double {
+        let last = UserDefaults.standard.dictionary(forKey: defaultsLastEntryKey) as? [String: Double] ?? [:]
+        return last[regionId] ?? 0
+    }
+
+    // MARK: - Stay-event log (master48)
+
+    /// Durable entry/exit log the JS start-time judgement reads.
+    /// Capped at 300 events; events older than 7 days are dropped on
+    /// read/write. The per-region inside-state map is updated in the
+    /// same write, so the SLC branch can tell "left the fence" from
+    /// "was never in".
+    private func loadStayEvents() -> [PluginCallResultData] {
+        let raw = UserDefaults.standard.array(forKey: defaultsStayEventsKey) as? [PluginCallResultData] ?? []
+        let cutoff = Date().timeIntervalSince1970 * 1000 - 7 * 24 * 3600 * 1000
+        return raw.filter { ev in
+            guard let t = Self.doubleValue(ev["time"]) else { return false }
+            return t >= cutoff
+        }
+    }
+
+    private func appendStayEvent(kind: String, regionId: String, at date: Date) {
+        var events = loadStayEvents()
+        events.append([
+            "kind": kind,
+            "regionId": regionId,
+            "time": NSNumber(value: Int(date.timeIntervalSince1970 * 1000))
+        ])
+        if events.count > 300 {
+            events.removeFirst(events.count - 300)
+        }
+        UserDefaults.standard.set(events, forKey: defaultsStayEventsKey)
+        var inside = UserDefaults.standard.dictionary(forKey: defaultsInsideKey) as? [String: Bool] ?? [:]
+        inside[regionId] = (kind == "in")
+        UserDefaults.standard.set(inside, forKey: defaultsInsideKey)
+    }
+
+    /// Exit counterpart of handleEntry. The exit is persisted FIRST
+    /// (same durability argument as entries), then delivered live to
+    /// JS when it is listening. No one-shot fix is taken on exit: the
+    /// start-time judgement needs the exit timestamp, not a position.
+    private func handleExit(regionId: String) {
+        handleExit(regionId: regionId, at: Date())
+    }
+
+    private func handleExit(regionId: String, at date: Date) {
+        let now = Date().timeIntervalSince1970
+        if let last = lastExitHandledAt[regionId], now - last < 60 { return }
+        lastExitHandledAt[regionId] = now
+        appendStayEvent(kind: "out", regionId: regionId, at: date)
+        if hasListeners("fenceExit") {
+            notifyListeners("fenceExit", data: [
+                "regionId": regionId,
+                "time": NSNumber(value: Int(date.timeIntervalSince1970 * 1000))
+            ])
+        }
+    }
+
+    /// master48: JS pulls the durable stay-event log plus the
+    /// monitoring meta the start-time judgement needs: whether fences
+    /// are registered (enabled + persisted regions), the current
+    /// authorization, and monitoringSince (epoch ms, when fence
+    /// monitoring was first registered; absent after unregister).
+    @objc func getStayEvents(_ call: CAPPluginCall) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self = self else {
+                return call.resolve(["events": [], "registered": false])
+            }
+            self.ensureManager()
+            var out: PluginCallResultData = [
+                "events": self.loadStayEvents(),
+                "authorization": Self.authString(self.manager.authorizationStatus),
+                "registered": UserDefaults.standard.bool(forKey: self.defaultsEnabledKey) && !self.persistedRegions().isEmpty
+            ]
+            if let since = UserDefaults.standard.object(forKey: self.defaultsMonitoringSinceKey) as? NSNumber {
+                out["monitoringSince"] = since
+            }
+            call.resolve(out)
         }
     }
 
@@ -248,7 +478,136 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
             manager.startMonitoring(for: region)
             count += 1
         }
+        startSignificantLocationMonitoring()
+        if #available(iOS 17, *) {
+            syncCLMonitor(regions: regions)
+        }
         return count
+    }
+
+    // MARK: - CLMonitor layer (master47, iOS 17+)
+    //
+    // Deployment target is iOS 15, so this layer is additive only:
+    // CLLocationManager region monitoring above remains the primary
+    // mechanism on every version. CLMonitor conditions and their
+    // last events are kept by the system across launches, which is
+    // what makes the retroactive comparison possible.
+
+    @available(iOS 17, *)
+    private final class MonitorBox {
+        var monitor: CLMonitor?
+        var eventsTask: Task<Void, Never>?
+    }
+
+    @available(iOS 17, *)
+    private func monitorBoxCreate() -> MonitorBox {
+        if let box = monitorBox as? MonitorBox { return box }
+        let box = MonitorBox()
+        monitorBox = box
+        return box
+    }
+
+    /// Creates (or reuses) the monitor under its stable name,
+    /// (re)adds the fence conditions, and starts the event consumer
+    /// on first creation. Adding an existing identifier replaces the
+    /// condition, so re-adding on every sync is safe.
+    @available(iOS 17, *)
+    private func ensureCLMonitor(regions: [PluginCallResultData]) async -> CLMonitor {
+        let box = monitorBoxCreate()
+        let monitor: CLMonitor
+        if let existing = box.monitor {
+            monitor = existing
+        } else {
+            monitor = await CLMonitor("mikata.campus.fence.monitor")
+            box.monitor = monitor
+            box.eventsTask = Task { [weak self] in
+                for await event in await monitor.events() {
+                    if Task.isCancelled { break }
+                    guard let self = self else { break }
+                    if event.state == .satisfied {
+                        let regionId = event.identifier
+                        await MainActor.run { self.handleEntry(regionId: regionId) }
+                    } else if event.state == .unsatisfied {
+                        let regionId = event.identifier
+                        await MainActor.run { self.handleExit(regionId: regionId) }
+                    }
+                }
+            }
+        }
+        for dict in regions {
+            guard let lat = Self.doubleValue(dict["latitude"] ?? dict["lat"]),
+                  let lon = Self.doubleValue(dict["longitude"] ?? dict["lon"]),
+                  let radius = Self.doubleValue(dict["radius"] ?? dict["radiusM"]) else { continue }
+            let condition = CLMonitor.CircularGeographicCondition(
+                center: CLLocationCoordinate2D(latitude: lat, longitude: lon),
+                radius: max(radius, 100))
+            await monitor.add(condition, identifier: (dict["id"] as? String) ?? "campus")
+        }
+        return monitor
+    }
+
+    @available(iOS 17, *)
+    private func syncCLMonitor(regions: [PluginCallResultData]) {
+        Task { _ = await self.ensureCLMonitor(regions: regions) }
+    }
+
+    @available(iOS 17, *)
+    private func removeCLMonitorConditions(ids: Set<String>) {
+        let box = monitorBoxCreate()
+        Task {
+            guard let monitor = box.monitor else { return }
+            for id in ids {
+                await monitor.remove(id)
+            }
+        }
+    }
+
+    /// Retroactive recovery: for each fence, compare the system's
+    /// recorded last event with our own durable last-entry time. A
+    /// satisfied lastEvent NEWER than anything we handled is an
+    /// entry that happened while the app was terminated and was
+    /// never delivered -> replay it with its own timestamp.
+    /// Limit (documented by Apple): changes the system has not yet
+    /// processed are not reflected in lastEvent, so this is a
+    /// best-effort recovery, not a guarantee.
+    @available(iOS 17, *)
+    private func retroCheckCLMonitor() {
+        let regions = persistedRegions()
+        guard !regions.isEmpty else { return }
+        Task {
+            let monitor = await self.ensureCLMonitor(regions: regions)
+            for dict in regions {
+                guard let id = dict["id"] as? String else { continue }
+                guard let record = await monitor.record(for: id) else { continue }
+                let event = record.lastEvent
+                guard event.state == .satisfied else { continue }
+                let eventTs = event.date.timeIntervalSince1970
+                // Only same-day events can still matter to the JS
+                // entry window; older ones are history.
+                guard Calendar.current.isDateInToday(event.date) else { continue }
+                if eventTs > self.lastHandledEntryTime(regionId: id) + 1 {
+                    await MainActor.run { self.handleRetroEntry(regionId: id, at: event.date) }
+                }
+            }
+        }
+    }
+
+    /// master47: Significant Location Change runs alongside region
+    /// monitoring while fences are enabled. SLC wakes the app on
+    /// large movements (~500 m or more, cell-tower based) and — where
+    /// iOS allows it — relaunches a terminated app, covering journeys
+    /// where a region event was missed. It is not a continuous update
+    /// stream: no `startUpdatingLocation`, and the location arrow
+    /// does not stay lit. Stopped by `unregisterFences`.
+    private func startSignificantLocationMonitoring() {
+        let status = manager.authorizationStatus
+        guard status == .authorizedAlways || status == .authorizedWhenInUse else { return }
+        guard CLLocationManager.significantLocationChangeMonitoringAvailable() else { return }
+        manager.startMonitoringSignificantLocationChanges()
+    }
+
+    private func stopSignificantLocationMonitoring() {
+        manager.stopMonitoringSignificantLocationChanges()
     }
 
     private func monitoredRegions(ours regions: [PluginCallResultData]) -> [CLCircularRegion] {
@@ -268,7 +627,9 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
                 radius: r,
                 identifier: (dict["id"] as? String) ?? "campus")
             region.notifyOnEntry = true
-            region.notifyOnExit = false
+            // master48: exits are stay-log evidence for the
+            // start-time judgement, so they notify too.
+            region.notifyOnExit = true
             result.append(region)
         }
         return result
@@ -277,6 +638,27 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
     // MARK: - One-shot fix
 
     private func handleEntry(regionId: String) {
+        let now = Date().timeIntervalSince1970
+        if let last = lastEntryHandledAt[regionId], now - last < 60 { return }
+        lastEntryHandledAt[regionId] = now
+        // Persist the entry FIRST (master45): if iOS suspends the
+        // relaunched process before the fix or the JS drain completes,
+        // the entry and (below) its fix are already durable.
+        persistEntry(regionId: regionId)
+        beginBackgroundTask()
+        beginOneShot(regionId: regionId)
+    }
+
+    /// master47: replay of an entry the CLMonitor layer recorded
+    /// while the app was terminated. The entry is persisted with the
+    /// EVENT's own timestamp, then a fresh one-shot fix is taken;
+    /// finishFix attaches that entryTime, so the JS side applies
+    /// the usual judgement; since master48 that is the start-time
+    /// stay judgement, fed by the stay-event log this entry was
+    /// persisted into (with the event's own timestamp).
+    private func handleRetroEntry(regionId: String, at date: Date) {
+        lastEntryHandledAt[regionId] = Date().timeIntervalSince1970
+        persistEntry(regionId: regionId, at: date)
         beginBackgroundTask()
         beginOneShot(regionId: regionId)
     }
@@ -313,20 +695,22 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
         fixInFlight = false
         fixTimeoutWork?.cancel()
         fixTimeoutWork = nil
-        let fix: PluginCallResultData = [
+        var fix: PluginCallResultData = [
             "regionId": fixRegionId,
             "latitude": location.coordinate.latitude,
             "longitude": location.coordinate.longitude,
             "accuracy": location.horizontalAccuracy,
             "time": NSNumber(value: Int(location.timestamp.timeIntervalSince1970 * 1000))
         ]
+        if let entryTs = pendingEntryTimes[fixRegionId],
+           abs(location.timestamp.timeIntervalSince1970 - entryTs) <= 600 {
+            fix["entryTime"] = NSNumber(value: Int(entryTs * 1000))
+            pendingEntryTimes.removeValue(forKey: fixRegionId)
+        }
         if hasListeners("fenceEnter") {
             notifyListeners("fenceEnter", data: fix)
         } else {
-            pendingFixes.append(fix)
-            if pendingFixes.count > 5 {
-                pendingFixes.removeFirst(pendingFixes.count - 5)
-            }
+            appendPendingFix(fix)
         }
         if let pending = oneShotCall {
             oneShotCall = nil
@@ -371,15 +755,78 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
         handleEntry(regionId: region.identifier)
     }
 
+    public func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) {
+        handleExit(regionId: region.identifier)
+    }
+
     public func locationManager(_ manager: CLLocationManager, didDetermineState state: CLRegionState, for region: CLRegion) {
         if state == .inside {
+            // master47: launch-time requestState calls cluster
+            // (load / registerFences / checkFenceStates); collapse
+            // repeated "already inside" answers per region into one
+            // entry. Real crossings arrive via didEnterRegion and
+            // are never throttled.
+            let now = Date().timeIntervalSince1970
+            if let last = lastStateEntryAt[region.identifier], now - last < 120 { return }
+            lastStateEntryAt[region.identifier] = now
             handleEntry(regionId: region.identifier)
+        } else if state == .outside {
+            // master48: an "outside" state answer is exit evidence
+            // for the stay log (throttled like state entries, so the
+            // launch-time requestState cluster collapses into one).
+            let now = Date().timeIntervalSince1970
+            if let last = lastStateExitAt[region.identifier], now - last < 120 { return }
+            lastStateExitAt[region.identifier] = now
+            handleExit(regionId: region.identifier)
         }
     }
 
     public func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard fixInFlight, let location = locations.last else { return }
+        guard let location = locations.last else { return }
         if location.horizontalAccuracy < 0 { return } // invalid fix; keep waiting for the timeout fallback
+        if fixInFlight {
+            finishFix(location)
+            return
+        }
+        // master47: no one-shot in flight -> this delivery is a
+        // Significant Location Change wake. Route it through the
+        // same judgement path as a fence entry.
+        handleSignificantLocationFix(location)
+    }
+
+    /// A Significant Location Change delivery: if the fix falls
+    /// inside a persisted fence it counts as an entry for that fence
+    /// (persisted first, `entryTime` attached, entry-window eligible
+    /// on the JS side); anywhere else it is delivered as a plain
+    /// "manual" position update, which the JS side uses for the
+    /// current-period judgement and the map, exactly like an
+    /// on-demand fix. Stale cached locations delivered when SLC
+    /// (re)starts are ignored.
+    private func handleSignificantLocationFix(_ location: CLLocation) {
+        guard Date().timeIntervalSince(location.timestamp) <= 300 else { return }
+        var containingId: String? = nil
+        for dict in persistedRegions() {
+            guard let lat = Self.doubleValue(dict["latitude"] ?? dict["lat"]),
+                  let lon = Self.doubleValue(dict["longitude"] ?? dict["lon"]),
+                  let radius = Self.doubleValue(dict["radius"] ?? dict["radiusM"]) else { continue }
+            let centre = CLLocation(latitude: lat, longitude: lon)
+            if location.distance(from: centre) <= radius {
+                containingId = (dict["id"] as? String) ?? "campus"
+                break
+            }
+        }
+        if let regionId = containingId {
+            persistEntry(regionId: regionId)
+            fixRegionId = regionId
+        } else {
+            // master48: an SLC fix outside every fence while a region
+            // was marked inside is exit evidence for the stay log.
+            let inside = UserDefaults.standard.dictionary(forKey: defaultsInsideKey) as? [String: Bool] ?? [:]
+            for (id, isIn) in inside where isIn {
+                handleExit(regionId: id)
+            }
+            fixRegionId = "manual"
+        }
         finishFix(location)
     }
 
