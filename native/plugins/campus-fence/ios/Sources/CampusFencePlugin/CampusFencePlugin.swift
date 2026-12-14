@@ -60,6 +60,17 @@ import UIKit
 ///   Komazawa-only parts (durable pending queue, stay-event log,
 ///   checkFenceStates, multi-fence conditions) are kept, structured
 ///   like Sophia's nearest equivalents.
+/// - master53 (2026-12-14): legacy-monitor safety (Aoyama
+///   master62). The CLMonitor name switches to a FRESH name
+///   ("mikata.campus.fence.monitor.v2"); the legacy monitor
+///   (the pre-v2 name, in use since master47) is never opened,
+///   mutated or removed by this build — its system-persisted
+///   conditions and records are abandoned untouched, because
+///   Aoyama traced its latest-build startup crash to startup
+///   code touching exactly that legacy monitor state. Monitor
+///   creation is single-flight, fetchRecords never creates a
+///   monitor, and the first record read from the fresh monitor
+///   only establishes the reconcile baseline (see the helper).
 /// - `startUpdatingLocation` is never called anywhere in this plugin.
 /// - `requestCurrentFix` (Komazawa master42, 2026-12-12) lets JS ask
 ///   for the same one-shot fix on demand — used when the map tab
@@ -156,7 +167,12 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
     /// the events async property — failed CI Archive with exit 65,
     /// run 49257358533.)
     private var monitorHelperHolder: Any?
-    private let monitorName = "mikata.campus.fence.monitor"
+
+    /// The CLMonitor identity (master53): a FRESH name. The legacy
+    /// monitor (the pre-v2 name, master47-52) is never opened or
+    /// removed by this build; its system-side conditions and
+    /// records are abandoned untouched.
+    private let monitorName = "mikata.campus.fence.monitor.v2"
 
     /// One-shot fix state (at most one requestLocation in flight).
     private var fixInFlight = false
@@ -1018,6 +1034,13 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
 /// events carry the condition identifier, and `fetchRecords`
 /// returns every condition's lastEvent (Sophia: `fetchLastState`
 /// for the single condition).
+///
+/// master53 (Aoyama master62 shape, multi-condition adaptation):
+/// creation is single-flight via `creationTask`; `fetchRecords`
+/// never creates a monitor (it awaits an in-flight creation, like
+/// Aoyama's fetchLastState); and the first record ever read per
+/// condition from the fresh v2 monitor only establishes the
+/// reconcile baseline and is withheld from the report.
 @available(iOS 17.0, *)
 final class CampusMonitorHelper {
     /// Called on the main queue for each monitor event: kind is
@@ -1027,6 +1050,11 @@ final class CampusMonitorHelper {
 
     private let name: String
     private var monitor: CLMonitor?
+    /// The single in-flight monitor creation (master53). Every
+    /// caller that needs the monitor awaits this one Task, so
+    /// concurrent start() / fetchRecords() calls can never create
+    /// two CLMonitor instances racing on the `monitor` property.
+    private var creationTask: Task<CLMonitor, Never>?
     private var eventsTask: Task<Void, Never>?
     /// CLServiceSession (iOS 18+), boxed as Any so this iOS 17 class
     /// needs no iOS 18-annotated stored property.
@@ -1073,6 +1101,7 @@ final class CampusMonitorHelper {
     func stop(ids: [String]) {
         eventsTask?.cancel()
         eventsTask = nil
+        creationTask = nil
         if let monitor = monitor {
             Task {
                 for id in ids {
@@ -1084,10 +1113,29 @@ final class CampusMonitorHelper {
         sessionHolder = nil
     }
 
+    /// UserDefaults key for the reconcile baseline of the fresh
+    /// master53 monitor: per condition id, the first
+    /// (name|id|state|timeMs) record ever read from it. That first
+    /// record is the monitor's initial state evaluation produced
+    /// by the name switch itself, not a transition, so it is never
+    /// reported (see fetchRecords).
+    private static let baselineDefaultsKey = "campusFence.clmonitorBaseline.v2"
+
     /// Reads every registered condition's record and reports each
     /// lastEvent as (id, state, timeMs) on the main queue.
     /// (Komazawa multi-condition counterpart of Sophia's
     /// fetchLastState.)
+    ///
+    /// master53 (Aoyama master62 shape): this NEVER creates a
+    /// monitor — start() is the only creator. When a creation is
+    /// already in flight it awaits that one Task and reads its
+    /// monitor; when no monitor exists and none is being created,
+    /// it reports nothing. And the first record ever read for a
+    /// condition from the fresh v2 monitor only establishes the
+    /// reconcile baseline (see baselineDefaultsKey): it is
+    /// withheld, and the same record read again on a later launch
+    /// is still withheld — only a record that CHANGES afterwards
+    /// is reported as a transition.
     func fetchRecords(conditions: [(id: String, latitude: Double, longitude: Double, radius: Double)],
                       completion: @escaping ([(id: String, state: String, timeMs: Int)]) -> Void) {
         Task { [weak self] in
@@ -1095,9 +1143,21 @@ final class CampusMonitorHelper {
                 DispatchQueue.main.async { completion([]) }
                 return
             }
-            let monitor = await self.ensureMonitor(conditions: conditions)
+            let monitor: CLMonitor
+            if let existing = self.monitor {
+                monitor = existing
+            } else if let inFlight = self.creationTask {
+                monitor = await inFlight.value
+                if self.monitor == nil { self.monitor = monitor }
+            } else {
+                DispatchQueue.main.async { completion([]) }
+                return
+            }
             let ids = await monitor.identifiers
             var out: [(id: String, state: String, timeMs: Int)] = []
+            let defaults = UserDefaults.standard
+            var baseline = defaults.dictionary(forKey: Self.baselineDefaultsKey) as? [String: String] ?? [:]
+            var baselineChanged = false
             for id in ids {
                 if let record = await monitor.record(for: id) {
                     let ev = record.lastEvent
@@ -1107,8 +1167,26 @@ final class CampusMonitorHelper {
                     case .unsatisfied: state = "unsatisfied"
                     default: state = "unknown"
                     }
-                    out.append((id: id, state: state, timeMs: Int(ev.date.timeIntervalSince1970 * 1000)))
+                    let timeMs = Int(ev.date.timeIntervalSince1970 * 1000)
+                    if state != "unknown" {
+                        // Baseline guard (master53): the first
+                        // record read for this condition is stored
+                        // and withheld; only a later CHANGE is a
+                        // real transition worth reporting.
+                        let pair = "\(self.name)|\(id)|\(state)|\(timeMs)"
+                        if let known = baseline[id] {
+                            if known == pair { continue }
+                        } else {
+                            baseline[id] = pair
+                            baselineChanged = true
+                            continue
+                        }
+                    }
+                    out.append((id: id, state: state, timeMs: timeMs))
                 }
+            }
+            if baselineChanged {
+                defaults.set(baseline, forKey: Self.baselineDefaultsKey)
             }
             DispatchQueue.main.async {
                 completion(out)
@@ -1116,16 +1194,20 @@ final class CampusMonitorHelper {
         }
     }
 
-    /// Returns the process's single monitor, creating it (and any
-    /// missing conditions, and on iOS 18+ an Always service
-    /// session) if needed.
+    /// Returns the process's single monitor. Creation is
+    /// single-flight (master53, Aoyama master62 shape): the first
+    /// caller stores ONE creation Task — synchronously, before any
+    /// await — and every concurrent caller awaits that same Task,
+    /// so exactly one CLMonitor instance is ever created per
+    /// process. The creator registers every fence condition (and,
+    /// on iOS 18+, an Always service session) before the Task
+    /// completes.
     private func ensureMonitor(conditions: [(id: String, latitude: Double, longitude: Double, radius: Double)]) async -> CLMonitor {
-        if let existing = monitor {
-            let ids = await existing.identifiers
-            for c in conditions where !ids.contains(c.id) {
-                await existing.add(Self.condition(c), identifier: c.id)
-            }
-            return existing
+        if let existing = monitor { return existing }
+        if let inFlight = creationTask {
+            let created = await inFlight.value
+            if monitor == nil { monitor = created }
+            return created
         }
         if #available(iOS 18.0, *) {
             // Background event delivery on iOS 18+ expects the app to
@@ -1134,12 +1216,19 @@ final class CampusMonitorHelper {
                 sessionHolder = CLServiceSession(authorization: .always)
             }
         }
-        let created = await CLMonitor(name)
-        monitor = created
-        let ids = await created.identifiers
-        for c in conditions where !ids.contains(c.id) {
-            await created.add(Self.condition(c), identifier: c.id)
+        let name = self.name
+        let task = Task { () -> CLMonitor in
+            let created = await CLMonitor(name)
+            let ids = await created.identifiers
+            for c in conditions where !ids.contains(c.id) {
+                await created.add(Self.condition(c), identifier: c.id)
+            }
+            return created
         }
+        creationTask = task
+        let created = await task.value
+        monitor = created
+        creationTask = nil
         return created
     }
 
