@@ -75,6 +75,7 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
         CAPPluginMethod(name: "getPendingFixes", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "checkFenceStates", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getStayEvents", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getMonitorState", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getAuthorizationStatus", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "requestCurrentFix", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openAppSettings", returnType: CAPPluginReturnPromise),
@@ -392,6 +393,34 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
                 out["monitoringSince"] = since
             }
             call.resolve(out)
+        }
+    }
+
+    /// master50 (round55 port): the newest CLMonitor lastEvent
+    /// across all fence conditions, as plain values for the JS
+    /// reconcileMonitorState. The records themselves are computed
+    /// by CampusMonitorHelper.fetchRecords (the same values
+    /// retroCheckCLMonitor consumes); this method only picks the
+    /// newest one. Pre-iOS 17 / no fences: state "unknown".
+    @objc func getMonitorState(_ call: CAPPluginCall) {
+        if #available(iOS 17.0, *) {
+            let regions = persistedRegions()
+            guard !regions.isEmpty else { call.resolve(["state": "unknown"]); return }
+            let helper = monitorHelper()
+            helper.sync(conditions: monitorConditions(regions: regions))
+            helper.fetchRecords { records in
+                var best: (id: String, state: String, timeMs: Int)? = nil
+                for rec in records {
+                    if best == nil || rec.timeMs > best!.timeMs { best = rec }
+                }
+                if let b = best {
+                    call.resolve(["state": b.state, "time": Double(b.timeMs), "regionId": b.id])
+                } else {
+                    call.resolve(["state": "unknown"])
+                }
+            }
+        } else {
+            call.resolve(["state": "unknown"])
         }
     }
 
@@ -979,19 +1008,30 @@ final class CampusMonitorHelper {
         eventsTask = Task { [weak self] in
             guard let self = self else { return }
             let monitor = await self.ensureMonitor()
-            for await event in await monitor.events {
-                let kind: String
-                switch event.state {
-                case .satisfied: kind = "entry"
-                case .unsatisfied: kind = "exit"
-                default: continue
+            // CLMonitor.Events is a THROWING async sequence: iterating
+            // it requires `try`, and the thrown error must be handled
+            // (Sophia round57, from the real CI log: "call can throw,
+            // but the error is not handled" — the f package's run
+            // 49259152454 failed Archive with the same statement).
+            // On error the stream is dead; clear eventsTask so a
+            // later start can subscribe again.
+            do {
+                for try await event in await monitor.events {
+                    let kind: String
+                    switch event.state {
+                    case .satisfied: kind = "entry"
+                    case .unsatisfied: kind = "exit"
+                    default: continue
+                    }
+                    let timeMs = Int(event.date.timeIntervalSince1970 * 1000)
+                    let regionId = event.identifier
+                    let handler = self.onEvent
+                    DispatchQueue.main.async {
+                        handler?(kind, regionId, timeMs)
+                    }
                 }
-                let timeMs = Int(event.date.timeIntervalSince1970 * 1000)
-                let regionId = event.identifier
-                let handler = self.onEvent
-                DispatchQueue.main.async {
-                    handler?(kind, regionId, timeMs)
-                }
+            } catch {
+                self.eventsTask = nil
             }
         }
     }

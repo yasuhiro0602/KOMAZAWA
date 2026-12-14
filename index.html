@@ -622,8 +622,8 @@
       .plan li.sess{ cursor:pointer; width:100%; text-align:left; background:transparent; border:0; font-family:inherit; color:inherit; align-items:flex-start; }
       .plan li.sess:active{ transform:scale(.99); }
       .sess-chip{ margin-left:auto; flex:0 0 auto; align-self:center; font-size:10.5px; font-weight:900; border-radius:999px; padding:2.5px 9px; background:var(--app-line); color:var(--app-sub); }
-      .sess-chip.sa{ background:#FDEBD3; color:#5e1a28; } .sess-chip.sl{ background:#fdeed3; color:#8a5a00; } .sess-chip.sx{ background:#fbe0e4; color:#93303f; }
-      @media (prefers-color-scheme: dark){ .sess-chip.sa{ background:#07102A; color:#cf8b98; } .sess-chip.sl{ background:#403311; color:#f2cd7e; } .sess-chip.sx{ background:#402027; color:#f2a3ae; } }
+      .sess-chip.sa{ background:#FDEBD3; color:#5e1a28; } .sess-chip.sl{ background:#fdeed3; color:#8a5a00; } .sess-chip.sx{ background:#fbe0e4; color:#93303f; } .sess-chip.sax{ background:#fbe0e4; color:#93303f; }
+      @media (prefers-color-scheme: dark){ .sess-chip.sa{ background:#07102A; color:#cf8b98; } .sess-chip.sl{ background:#403311; color:#f2cd7e; } .sess-chip.sx{ background:#402027; color:#f2a3ae; } .sess-chip.sax{ background:#402027; color:#f2a3ae; } }
       .plan li.sess.cur{ background:var(--claret-soft); }
       .verdict-t{ width:100%; border-collapse:collapse; font-size:12.3px; }
       .verdict-t td,.verdict-t th{ padding:6px 7px; border-bottom:1px solid var(--app-line); text-align:left; vertical-align:top; }
@@ -2484,7 +2484,7 @@
       #sheet-course .loyola-link{ background:var(--d-surface); border:0; }
       /* unrecorded session chips sit ON the grey plan panel: give them the
          ground colour so they stay legible (recorded-state chips keep theirs) */
-      #sheet-course .sess-chip:not(.sa):not(.sl):not(.sx):not(.saa):not(.sal):not(.sc){
+      #sheet-course .sess-chip:not(.sa):not(.sl):not(.sx):not(.saa):not(.sal):not(.sc):not(.sax){
         background:var(--app-card);
       }
       /* colour-picker controls inside the grey panel: track one step deeper
@@ -2986,6 +2986,7 @@ html[data-appearance="dark"] .loyola-link{color:#d69aa5}
 html[data-appearance="dark"] .sess-chip.sa{background:#07102A;color:#cf8b98}
 html[data-appearance="dark"] .sess-chip.sl{background:#403311;color:#f2cd7e}
 html[data-appearance="dark"] .sess-chip.sx{background:#402027;color:#f2a3ae}
+html[data-appearance="dark"] .sess-chip.sax{background:#402027;color:#f2a3ae}
 html[data-appearance="dark"] .batch-row .st{background:#07102A;color:#cf8b98}
 html[data-appearance="dark"] .batch-row .st.ex{background:#402027;color:#f2a3ae}
 html[data-appearance="dark"] .geo-chip{background:#07102A;color:#cf8b98}
@@ -3116,6 +3117,7 @@ html[data-appearance="light"] .loyola-link{color:var(--claret)}
 html[data-appearance="light"] .sess-chip.sa{background:#FDEBD3;color:#5e1a28}
 html[data-appearance="light"] .sess-chip.sl{background:#fdeed3;color:#8a5a00}
 html[data-appearance="light"] .sess-chip.sx{background:#fbe0e4;color:#93303f}
+html[data-appearance="light"] .sess-chip.sax{background:#fbe0e4;color:#93303f}
 html[data-appearance="light"] .batch-row .st{background:#FDEBD3;color:#5e1a28}
 html[data-appearance="light"] .batch-row .st.ex{background:#fbe0e4;color:#93303f}
 html[data-appearance="light"] .geo-chip{background:#DDF2E4 !important;color:#14532D !important}
@@ -7703,7 +7705,7 @@ window.__whenCoursesReady = function(cb){
         }
         return false;
       }
-      var GEO_AUTO_LABEL = { a:"出席（駒沢で自動）", l:"遅刻（駒沢で自動）" };
+      var GEO_AUTO_LABEL = { a:"出席（駒沢で自動）", l:"遅刻（駒沢で自動）", x:"欠席（駒沢で自動）" };
       function curIdxFor(c){
         /* Meeting モデル: 今週の最初の開催の連番（0始まり）を返す。計画項目の番号ではない */
         var slots = offeringSlots(c);
@@ -7877,6 +7879,10 @@ window.__whenCoursesReady = function(cb){
         geoLastCheck = Date.now();
         /* 座標はマップ表示のためメモリにだけ保持する。保存・送信はしない */
         geoLastLat = pos.coords.latitude; geoLastLon = pos.coords.longitude; geoPermDenied = false;
+        /* master50 (round55 port): 現在の滞在の開始時刻を追跡する */
+        if (geoOnCampus){ if (!geoPresenceOn) geoPresenceSince = Date.now(); }
+        else geoPresenceSince = 0;
+        geoPresenceOn = geoOnCampus; geoPresenceTs = Date.now();
         renderGeoChip();
         renderMapMe();
         maybeAutoRecordAttendance();
@@ -7887,21 +7893,23 @@ window.__whenCoursesReady = function(cb){
          既存の記録（本人・自動とも）は上書きしない。休講の日は記録しない。 */
       /* master48: 滞在（入域〜退域）はネイティブ側に時刻付きで保存
          され（getStayEvents）、ライブ配信（fenceEnter / fenceExit）
-         と合わせてここで再構成する。開始時刻の時点でエリア内に
-         いたか（入域 <= 開始時刻 かつ 開始までに退域していない、
-         または滞在中）で出席を判定する。欠席は「いなかった」ことが
-         確定できる場合だけ付ける（stayVerdictAt が "out" の場合）:
-         (a) 当日に開始前へ退域し、開始までに再入域がない
-         (b) 当日の最初の入域が開始時刻より後
-         (c) 当日の入退域記録が一切なく、フェンス監視が前日以前から
-             登録済みで権限が「常に許可」（監視が生きていれば入域は
-             必ず記録されるため、不在が確定できる）
-         それ以外（権限OFF・監視未登録・データ不足）は判定不能として
-         何も付けない（誤欠席防止）。遡及は当日のコマだけに限り、
-         過去日には付けない。master45 の入場ウィンドウ（開始30分前
-         以内の入場で出席扱い）はこの定義に置き換えて廃止した。 */
+         と合わせてここで再構成する。
+         master50（Sophia #389 / round55 移植）: 判定エンジンを
+         geoJudgeStartTimes（滞在区間＋証拠時刻）に置き換えた。
+         出席 = 開始時刻 T を含む滞在区間がある。欠席 = T を含む
+         滞在が無く、かつ geoAbsentTrustOK（許可が「常に許可」）
+         かつ T 以前のプレゼンス証拠が今日分として存在する（また
+         は (T, 終了] の遅刻入場がある）場合だけ書く。
+         master48 の (c)「当日記録ゼロ＋監視が前日以前から登録済み
+         ＋常に許可なら欠席」は廃止した: Sophia の規則の方が厳格で、
+         (c) は端末が一日中無反応だった日（電源OFF・監視の無言の
+         停止など）にも欠席を書いてしまうため等価ではない。証拠が
+         無い日は何も書かない（誤欠席防止）。退域記録の無い区間の
+         有効終端は「最後に圏内と実測できた時刻＋60分」までとし、
+         それ以上は推測で延ばさない。遡及は当日のコマだけ。 */
       var geoStayMeta = null;      /* getStayEvents の最新結果 */
       var geoStayLive = [];        /* ライブ配信で受けた入退域 */
+      var presenceLateRetries = 0; /* master50: 空の滞在ログの遅延再回収 */
       var __attDetailTried = {};   /* 判定用に rich を遅延読込した科目 */
       function stayLogAvailable(){
         return geoStayMeta !== null || geoStayLive.length > 0;
@@ -7920,29 +7928,91 @@ window.__whenCoursesReady = function(cb){
         out.sort(function(a, b){ return a.ts - b.ts; });
         return out;
       }
-      /* startMs の時点でエリア内にいたか: "in" / "out"（不在が確定） /
-         "unknown"（判定不能・何も付けない） */
-      function stayVerdictAt(startMs){
+      /* master50: 滞在区間 iv = {start, lastInside, end}。end は実退域の
+         時刻。end が無い区間の有効終端は lastInside + 60分（かつ現在
+         時刻以下）で、それ以上は推測で延ばさない。 */
+      var geoPresenceTs = 0;   /* 最後にキャンパス内と実測できた時刻 */
+      var geoPresenceOn = false;
+      var geoPresenceSince = 0; /* 現在の滞在の開始時刻 */
+      var GEO_PRESENCE_LEAD_MS = 60 * 60 * 1000;
+      function geoPeriodWindow(pn){
+        var p = null;
+        for (var i = 0; i < PERIODS.length; i++) if (PERIODS[i].n === pn) p = PERIODS[i];
+        if (!p) return null;
         var day0 = new Date(); day0.setHours(0, 0, 0, 0);
-        var dayStart = day0.getTime();
+        return { start: day0.getTime() + p.sm * 60000, end: day0.getTime() + p.em * 60000 };
+      }
+      function geoStayIntervals(){
         var evs = stayEventsMerged();
-        var lastIn = null, lastOut = null, firstToday = null, anyToday = false;
-        for (var i = 0; i < evs.length; i++){
-          var ev = evs[i];
-          if (ev.ts >= dayStart){ anyToday = true; if (!firstToday) firstToday = ev; }
-          if (ev.ts <= startMs){ if (ev.kind === "in") lastIn = ev; else lastOut = ev; }
+        var intervals = [], cur = null;
+        evs.forEach(function(ev){
+          if (ev.kind === "in"){
+            if (!cur) cur = { start: ev.ts, lastInside: ev.ts, end: null };
+            else if (ev.ts > cur.lastInside) cur.lastInside = ev.ts;
+          } else if (cur){
+            cur.end = ev.ts; intervals.push(cur); cur = null;
+          }
+        });
+        if (cur) intervals.push(cur);
+        /* フォアグラウンドで実測中の滞在も区間に含める（フェンス
+           イベントを取りこぼしても、開いている間の在圏は証拠になる） */
+        if (geoKnown && geoOnCampus && geoPresenceSince){
+          intervals.push({ start: geoPresenceSince,
+            lastInside: geoLastCheck || geoPresenceSince, end: null, live: true });
         }
-        if (lastIn && (!lastOut || lastIn.ts >= lastOut.ts)) return "in";
-        if (lastOut && lastOut.ts >= dayStart) return "out";
-        if (!anyToday){
-          if (geoStayMeta && geoStayMeta.registered &&
-              geoStayMeta.authorization === "always" &&
-              geoStayMeta.monitoringSince !== null &&
-              geoStayMeta.monitoringSince < dayStart) return "out";
-          return "unknown";
-        }
-        if (firstToday && firstToday.ts > startMs && firstToday.kind === "in") return "out";
-        return "unknown";
+        return intervals;
+      }
+      function geoStayEvidenceTimes(){
+        var day0 = new Date(); day0.setHours(0, 0, 0, 0);
+        var dayStart = day0.getTime(), out = [];
+        stayEventsMerged().forEach(function(ev){ if (ev.ts >= dayStart) out.push(ev.ts); });
+        return out;
+      }
+      /* 欠席を書いてよい信頼条件: 許可が「常に許可」のときだけ。
+         加えて geoJudgeStartTimes 側で「T 以前の証拠が今日ある」
+         ことを必須とする（master48 (c) の証拠なし欠席は廃止）。 */
+      function geoAbsentTrustOK(){
+        if (nativeFenceAuth === "always") return true;
+        if (geoStayMeta && geoStayMeta.authorization === "always") return true;
+        return false;
+      }
+      /* 開始時刻 T での在否判定（Sophia round55 geoJudgeStartTimes と
+         同契約）: T を含む滞在 -> 出席。無ければ、信頼条件＋証拠が
+         ある場合だけ欠席。開始後・終了前の入場（遅刻入場）は、既存
+         の遅刻ルールが無いため欠席として記録する。書込みのガードは
+         全て attJudgeIdx（従来どおり）を通す。 */
+      function geoJudgeStartTimes(intervals, evidenceTimes){
+        if (!geoEnabled || TODAY_IDX < 0) return;
+        var now = Date.now();
+        var ev = evidenceTimes || [];
+        PERIODS.forEach(function(p){
+          var w = geoPeriodWindow(p.n);
+          if (!w) return;
+          var T = w.start, E = w.end;
+          if (T > now) return; /* 未来のコマはまだ判定しない */
+          var c = courseAt(TODAY_IDX, p.n);
+          if (!c || c.period === 8) return;
+          var covered = false, lateEntry = false;
+          (intervals || []).forEach(function(iv){
+            var endEff = (iv.end != null) ? iv.end : Math.min(now, iv.lastInside + GEO_PRESENCE_LEAD_MS);
+            if (iv.start <= T && endEff >= T) covered = true;
+            /* ライブ実測の区間は「入場」ではない（アプリを開いた時刻に
+               すぎない）ので、遅刻入場の証拠にはしない */
+            if (!iv.live && iv.start > T && iv.start <= E) lateEntry = true;
+          });
+          var idx = attJudgeIdx(c, p.n);
+          if (idx < 0) return;
+          if (covered){
+            geoAutos.push({ code: c.code, sessIdx: idx, kind: "a", why: "geo", ts: Date.now() });
+            __save();
+            return;
+          }
+          if (!geoAbsentTrustOK()) return;
+          var evidenceBeforeT = ev.some(function(t){ return t <= T; });
+          if (!evidenceBeforeT && !lateEntry) return; /* T について証拠が無い */
+          geoAutos.push({ code: c.code, sessIdx: idx, kind: "x", why: "geo-absent", ts: Date.now() });
+          __save();
+        });
       }
       function refreshStayLog(plugin){
         if (!plugin || typeof plugin.getStayEvents !== "function") return;
@@ -7957,7 +8027,85 @@ window.__whenCoursesReady = function(cb){
               monitoringSince: (typeof res.monitoringSince === "number" ? res.monitoringSince : null),
               registered: !!res.registered
             };
+            /* master50 (round54b semantics): 保存プレゼンスが空でも、
+               登録時 requestState の保存は回収より後に届くことが
+               ある。最大3回まで間を置いて取り込み直し、この起動の
+               うちに判定まで進める。 */
+            var __stayEmpty = !(geoStayMeta.events && geoStayMeta.events.length) && geoStayLive.length === 0;
+            if (__stayEmpty){
+              if (presenceLateRetries < 3){
+                presenceLateRetries++;
+                var __pl50 = plugin;
+                setTimeout(function(){ refreshStayLog(__pl50); }, presenceLateRetries === 1 ? 6000 : 10000);
+              }
+            } else presenceLateRetries = 0;
             maybeAutoRecordAttendance();
+          }, function(){});
+        } catch (e) {}
+      }
+      /* master50: CLMonitor（iOS 17+）の保存レコードとの照合。
+         アプリが終了している間に起きた入場は、ネイティブ側が
+         record(for:) の lastEvent として保持している（getMonitorState）。
+         最後のイベントが今日の「入場」なら、その時刻から始まる滞在
+         として開始時刻判定にかける。「退場」だけなら、その時刻以前に
+         外へ出ていた証拠として欠席判定に使う（信頼条件は
+         geoJudgeStartTimes 側）。照合済みの入場時刻はアカウント別に
+         端末へ記録し、同じ入場で二重に判定しない。ネイティブ側の
+         retroCheckCLMonitor による滞在ログへの再演も併走するが、
+         記録の重複は attJudgeIdx / autoRecordFor で防がれる。
+         プラグインが無い／未対応の OS では何もしない。 */
+      var clmonReconcileDone = false;
+      function reconcileMonitorState(){
+        if (clmonReconcileDone || !geoEnabled) return;
+        var plugin = campusFencePlugin();
+        if (!plugin || typeof plugin.getMonitorState !== "function") return;
+        clmonReconcileDone = true;
+        try {
+          plugin.getMonitorState().then(function(res){
+            if (!res) return;
+            var ts = (typeof res.time === "number") ? res.time : 0;
+            if (!ts) return;
+            if (new Date(ts).toDateString() !== new Date().toDateString()) return;
+            if (res.state !== "satisfied" && res.state !== "unsatisfied") return;
+            var isEntry = res.state === "satisfied";
+            var key = "mikata-clmon-reconciled-v1::" + (window.__fsUid || "guest");
+            var seen = 0;
+            try { seen = parseInt(localStorage.getItem(key) || "0", 10) || 0; } catch (e) {}
+            if (isEntry && ts <= seen) return;
+            var finishReconcile = function(){
+              if (isEntry){
+                try { localStorage.setItem(key, String(ts)); } catch (e) {}
+                geoJudgeStartTimes([{ start: ts, lastInside: ts, end: null }], [ts]);
+              } else {
+                geoJudgeStartTimes([], [ts]);
+              }
+              /* 滞在ログ側の取り込みも最新化しておく */
+              refreshStayLog(plugin);
+            };
+            /* 計画回数ガードは科目の plan（rich 由来）が読めていないと
+               全コマを弾くため、対象コマの科目だけ先に詳細を読み込んで
+               から判定する（読み込みが終わるまで照合済みにしないので、
+               途中で落ちても次回起動で再照合できる）。 */
+            var codes = {};
+            if (TODAY_IDX >= 0){
+              PERIODS.forEach(function(p){
+                var w = geoPeriodWindow(p.n);
+                if (!w || w.start > Date.now()) return;
+                var c = courseAt(TODAY_IDX, p.n);
+                if (c) codes[c.code] = 1;
+              });
+            }
+            var codeList = Object.keys(codes);
+            if (!codeList.length || typeof __ensureDetail !== "function"){ finishReconcile(); return; }
+            var pending = codeList.length, finished = false;
+            var doneOne = function(){
+              if (finished) return;
+              if (--pending <= 0){ finished = true; finishReconcile(); }
+            };
+            codeList.forEach(function(code){
+              try { __ensureDetail(code, doneOne); } catch (e) { doneOne(); }
+            });
+            setTimeout(function(){ if (!finished){ finished = true; finishReconcile(); } }, 15000);
           }, function(){});
         } catch (e) {}
       }
@@ -7986,37 +8134,13 @@ window.__whenCoursesReady = function(cb){
         if (autoRecordFor(c.code, idx)) return -1;
         return idx;
       }
-      function judgePeriodAtStart(pn){
-        var st = null;
-        for (var i = 0; i < PERIODS.length; i++) if (PERIODS[i].n === pn) st = PERIODS[i];
-        if (!st) return;
-        var day0 = new Date(); day0.setHours(0, 0, 0, 0);
-        var startMs = day0.getTime() + st.sm * 60000;
-        if (Date.now() < startMs) return;      /* 開始前は確定しない */
-        var idx = attJudgeIdx(courseAt(TODAY_IDX, pn), pn);
-        if (idx < 0) return;
-        var c = courseAt(TODAY_IDX, pn);
-        var v = stayVerdictAt(startMs);
-        if (v === "in"){
-          geoAutos.push({ code: c.code, sessIdx: idx, kind: "a", why: "geo", ts: Date.now() });
-          __save();
-        } else if (v === "out"){
-          geoAutos.push({ code: c.code, sessIdx: idx, kind: "x", why: "geo-absent", ts: Date.now() });
-          __save();
-        }
-        /* "unknown" は何も付けない（誤欠席防止） */
-      }
       function maybeAutoRecordAttendance(){
         if (!geoEnabled) return;
         if (TODAY_IDX < 0) return;
         if (stayLogAvailable()){
-          /* 開始時刻を過ぎた当日の全コマを滞在ベースで判定する
+          /* 開始時刻を過ぎた当日の全コマを滞在区間ベースで判定する
              （起動中は再チェックのたび、次回起動時は遡及でここに来る） */
-          var day0 = new Date(); day0.setHours(0, 0, 0, 0);
-          for (var i = 0; i < PERIODS.length; i++){
-            if (day0.getTime() + PERIODS[i].sm * 60000 <= Date.now())
-              judgePeriodAtStart(PERIODS[i].n);
-          }
+          geoJudgeStartTimes(geoStayIntervals(), geoStayEvidenceTimes());
           return;
         }
         /* 滞在ログが無い環境（旧プラグイン・Web・Android watcher）では
@@ -8210,6 +8334,8 @@ window.__whenCoursesReady = function(cb){
           /* master48: ネイティブ保存の入退域ログを取り込み、開始時刻を
              過ぎた当日のコマを遡及判定する */
           refreshStayLog(plugin);
+          /* master50: CLMonitor の保存レコードとも照合する */
+          reconcileMonitorState();
         } catch (e) { nativeFenceListening = false; }
       }
       function requestFenceStateCheck(plugin){
@@ -8254,6 +8380,7 @@ window.__whenCoursesReady = function(cb){
                  が届かなかった（強制終了など）場合でも同じ起動の
                  うちに自動出席判定まで進める。 */
               refreshStayLog(plugin);
+              reconcileMonitorState();
               setTimeout(function(){
                 drainPendingFenceFixes(plugin);
                 refreshStayLog(plugin);
@@ -10471,7 +10598,7 @@ function __splitGrading(rows){
             var sv = sessState[code][mi] || "";
             var auto = (!sv && geoEnabled && geoPerCourse[code] !== false) ? autoRecordFor(code, mi) : null;
             if (auto){
-              return extra.concat(['<li class="sess has-auto'+(cur?' cur':"")+'" data-sess="'+mi+'" role="button" tabindex="0" aria-label="第'+it.kai+'回は駒沢キャンパスにいた記録から自動で「'+SESS_LABEL[auto.kind]+'」と記録されています（タップで本人記録に直せます）"><span class="wn">'+it.kai+'</span><span>'+esc(topic)+'<span class="auto-badge">駒沢で自動</span></span>'+(cur?'<span class="thisweek">今週</span>':"")+'<span class="sess-chip s'+(auto.kind==="a"?"aa":"al")+'" data-chip="'+mi+'"'+(cur?' style="margin-left:6px"':"")+'>'+GEO_AUTO_LABEL[auto.kind]+'</span></li>']);
+              return extra.concat(['<li class="sess has-auto'+(cur?' cur':"")+'" data-sess="'+mi+'" role="button" tabindex="0" aria-label="第'+it.kai+'回は駒沢キャンパスにいた記録から自動で「'+SESS_LABEL[auto.kind]+'」と記録されています（タップで本人記録に直せます）"><span class="wn">'+it.kai+'</span><span>'+esc(topic)+'<span class="auto-badge">駒沢で自動</span></span>'+(cur?'<span class="thisweek">今週</span>':"")+'<span class="sess-chip s'+(auto.kind==="a"?"aa":auto.kind==="l"?"al":"ax")+'" data-chip="'+mi+'"'+(cur?' style="margin-left:6px"':"")+'>'+GEO_AUTO_LABEL[auto.kind]+'</span></li>']);
             }
             return extra.concat(['<li class="sess'+(cur?' cur':"")+'" data-sess="'+mi+'" role="button" tabindex="0" aria-label="第'+it.kai+'回の出欠を記録（タップで 出席→遅刻→欠席→休講→未記録）"><span class="wn">'+it.kai+'</span><span>'+esc(topic)+'</span>'+(cur?'<span class="thisweek">今週</span>':"")+'<span class="sess-chip '+(sv?("s"+sv):"")+'" data-chip="'+mi+'"'+(cur?' style="margin-left:6px"':"")+'>'+(sv?SESS_LABEL[sv]:"未記録")+'</span></li>']);
           }).reduce(function(a,b){ return a.concat(b); }, []).join("");
@@ -33021,10 +33148,12 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
 /* 出欠チップの色分け（出席=緑／欠席=赤をはっきり分ける、休講=紫グレー） */
 #sheet-course .sess-chip.sa, #sheet-course .sess-chip.saa{ background:#e0f1e4; color:#1c6b34; }
 #sheet-course .sess-chip.sx{ background:#fadde1; color:#b02338; }
+#sheet-course .sess-chip.sax{ background:#fadde1; color:#b02338; }
 #sheet-course .sess-chip.sc{ background:#e9e5de; color:#5d564c; }
 @media (prefers-color-scheme: dark){
   #sheet-course .sess-chip.sa, #sheet-course .sess-chip.saa{ background:#17351f; color:#8fd0a2; }
   #sheet-course .sess-chip.sx{ background:#421d24; color:#f2a0ab; }
+  #sheet-course .sess-chip.sax{ background:#421d24; color:#f2a0ab; }
   #sheet-course .sess-chip.sc{ background:#3d3a34; color:#b8b2a6; }
 }
 .sem-cell.hon-a{ background:#2e7d43; border-color:#2e7d43; color:#fff; }
