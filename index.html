@@ -7901,7 +7901,11 @@ window.__whenCoursesReady = function(cb){
          停止など）にも欠席を書いてしまうため等価ではない。証拠が
          無い日は何も書かない（誤欠席防止）。退域記録の無い区間の
          有効終端は「最後に圏内と実測できた時刻＋60分」までとし、
-         それ以上は推測で延ばさない。遡及は当日のコマだけ。 */
+         それ以上は推測で延ばさない。遡及は当日のコマだけだった。
+         master55（Sophia round61 移植）: 遡及を過去14日分に拡張した
+         （日別判定 geoJudgeStartTimesForDate ＋ 多日ドレイン
+         geoJudgeStayLogDays）。欠席の証拠は必ずその日の分だけを
+         使う点、信頼条件・60分キャップは従来どおり。 */
       var geoStayMeta = null;      /* getStayEvents の最新結果 */
       var geoStayLive = [];        /* ライブ配信で受けた入退域 */
       var presenceLateRetries = 0; /* master50: 空の滞在ログの遅延再回収 */
@@ -7931,10 +7935,15 @@ window.__whenCoursesReady = function(cb){
       var geoPresenceSince = 0; /* 現在の滞在の開始時刻 */
       var GEO_PRESENCE_LEAD_MS = 60 * 60 * 1000;
       function geoPeriodWindow(pn){
+        return geoPeriodWindowOn(new Date(), pn);
+      }
+      /* master55 (Sophia round61 移植): 任意の日付 d における時限 pn
+         の開始・終了時刻。遡及判定（過去日のコマ）から使う。 */
+      function geoPeriodWindowOn(d, pn){
         var p = null;
         for (var i = 0; i < PERIODS.length; i++) if (PERIODS[i].n === pn) p = PERIODS[i];
         if (!p) return null;
-        var day0 = new Date(); day0.setHours(0, 0, 0, 0);
+        var day0 = new Date(d.getFullYear(), d.getMonth(), d.getDate());
         return { start: day0.getTime() + p.sm * 60000, end: day0.getTime() + p.em * 60000 };
       }
       function geoStayIntervals(){
@@ -7957,12 +7966,8 @@ window.__whenCoursesReady = function(cb){
         }
         return intervals;
       }
-      function geoStayEvidenceTimes(){
-        var day0 = new Date(); day0.setHours(0, 0, 0, 0);
-        var dayStart = day0.getTime(), out = [];
-        stayEventsMerged().forEach(function(ev){ if (ev.ts >= dayStart) out.push(ev.ts); });
-        return out;
-      }
+      /* master55: 証拠時刻の日別仕分けは geoJudgeStayLogDays 側で行う
+         （旧 geoStayEvidenceTimes の当日分フィルタは廃止）。 */
       /* 欠席を書いてよい信頼条件: 許可が「常に許可」のときだけ。
          加えて geoJudgeStartTimes 側で「T 以前の証拠が今日ある」
          ことを必須とする（master48 (c) の証拠なし欠席は廃止）。 */
@@ -7975,17 +7980,35 @@ window.__whenCoursesReady = function(cb){
          同契約）: T を含む滞在 -> 出席。無ければ、信頼条件＋証拠が
          ある場合だけ欠席。開始後・終了前の入場（遅刻入場）は、既存
          の遅刻ルールが無いため欠席として記録する。書込みのガードは
-         全て attJudgeIdx（従来どおり）を通す。 */
+         全て attJudgeIdx（当日分）／ attJudgeIdxForDate（過去日分）
+         を通す。
+         master55（Sophia round61 移植）: 当日分はこのラッパー、過去
+         日分は geoJudgeStartTimesForDate が担う。 */
       function geoJudgeStartTimes(intervals, evidenceTimes){
         if (!geoEnabled || TODAY_IDX < 0) return;
+        geoJudgeStartTimesForDate(todayStr(), intervals, evidenceTimes);
+      }
+      /* master55: 遡及判定の対象期間（日数）。この期間内の未判定の
+         開催は、滞在ログ回収のたびに日別にまとめて判定する。 */
+      var GEO_LOOKBACK_DAYS = 14;
+      /* master55: 指定した日付 ds（YYYY-MM-DD）の全時限を開始時刻
+         基準で判定する。intervals / evidenceTimes は「その日」の
+         ものだけを渡すこと（欠席の証拠はその日の分だけを使う。
+         他の日の証拠で欠席を書くことは絶対にしない）。判定基準・
+         ガードは当日分と同一。 */
+      function geoJudgeStartTimesForDate(ds, intervals, evidenceTimes){
+        if (!geoEnabled) return;
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(ds || "")) return;
+        var d = parseDateStr(ds);
+        var dow = (d.getDay() + 6) % 7; /* 月=0 … 日=6（日曜は授業なし） */
         var now = Date.now();
         var ev = evidenceTimes || [];
         PERIODS.forEach(function(p){
-          var w = geoPeriodWindow(p.n);
+          var w = geoPeriodWindowOn(d, p.n);
           if (!w) return;
           var T = w.start, E = w.end;
           if (T > now) return; /* 未来のコマはまだ判定しない */
-          var c = courseAt(TODAY_IDX, p.n);
+          var c = courseAt(dow, p.n);
           if (!c || c.period === 8) return;
           var covered = false, lateEntry = false;
           (intervals || []).forEach(function(iv){
@@ -7995,7 +8018,7 @@ window.__whenCoursesReady = function(cb){
                すぎない）ので、遅刻入場の証拠にはしない */
             if (!iv.live && iv.start > T && iv.start <= E) lateEntry = true;
           });
-          var idx = attJudgeIdx(c, p.n);
+          var idx = attJudgeIdxForDate(c, p.n, ds);
           if (idx < 0) return;
           if (covered){
             geoAutos.push({ code: c.code, sessIdx: idx, kind: "a", why: "geo", ts: Date.now() });
@@ -8004,7 +8027,7 @@ window.__whenCoursesReady = function(cb){
           }
           if (!geoAbsentTrustOK()) return;
           var evidenceBeforeT = ev.some(function(t){ return t <= T; });
-          if (!evidenceBeforeT && !lateEntry) return; /* T について証拠が無い */
+          if (!evidenceBeforeT && !lateEntry) return; /* T についてその日の証拠が無い */
           geoAutos.push({ code: c.code, sessIdx: idx, kind: "x", why: "geo-absent", ts: Date.now() });
           __save();
         });
@@ -8048,6 +8071,10 @@ window.__whenCoursesReady = function(cb){
          端末へ記録し、同じ入場で二重に判定しない。ネイティブ側の
          retroCheckCLMonitor による滞在ログへの再演も併走するが、
          記録の重複は attJudgeIdx / autoRecordFor で防がれる。
+         master55（Sophia round61 移植）: 照合対象を今日だけでなく
+         遡及期間（14日）内のイベントまで広げ、そのイベントの日付で
+         判定する（従来は今日以外を捨てていたため、過去日の入場が
+         証拠にならなかった）。
          プラグインが無い／未対応の OS では何もしない。 */
       var clmonReconcileDone = false;
       function reconcileMonitorState(){
@@ -8060,7 +8087,12 @@ window.__whenCoursesReady = function(cb){
             if (!res) return;
             var ts = (typeof res.time === "number") ? res.time : 0;
             if (!ts) return;
-            if (new Date(ts).toDateString() !== new Date().toDateString()) return;
+            /* master55: 今日のイベントだけでなく、遡及期間（14日）
+               内のイベントをその日の判定に使う。期間外・未来は捨てる。 */
+            var evDay = new Date(ts); evDay.setHours(0, 0, 0, 0);
+            var lbDayR = new Date(); lbDayR.setHours(0, 0, 0, 0); lbDayR.setDate(lbDayR.getDate() - GEO_LOOKBACK_DAYS);
+            if (evDay.getTime() < lbDayR.getTime() || ts > Date.now()) return;
+            var evDs = classDateStr(new Date(ts));
             if (res.state !== "satisfied" && res.state !== "unsatisfied") return;
             var isEntry = res.state === "satisfied";
             var key = "mikata-clmon-reconciled-v1::" + (window.__fsUid || "guest");
@@ -8070,9 +8102,12 @@ window.__whenCoursesReady = function(cb){
             var finishReconcile = function(){
               if (isEntry){
                 try { localStorage.setItem(key, String(ts)); } catch (e) {}
-                geoJudgeStartTimes([{ start: ts, lastInside: ts, end: null }], [ts]);
+                geoJudgeStartTimesForDate(evDs, [{ start: ts, lastInside: ts, end: null }], [ts]);
               } else {
-                geoJudgeStartTimes([], [ts]);
+                /* 退場イベントだけがある: その時刻には外に出ていた
+                   証拠として、イベント日の欠席判定に使う（信頼条件は
+                   geoJudgeStartTimesForDate 側）。 */
+                geoJudgeStartTimesForDate(evDs, [], [ts]);
               }
               /* 滞在ログ側の取り込みも最新化しておく */
               refreshStayLog(plugin);
@@ -8082,14 +8117,18 @@ window.__whenCoursesReady = function(cb){
                から判定する（読み込みが終わるまで照合済みにしないので、
                途中で落ちても次回起動で再照合できる）。 */
             var codes = {};
-            if (TODAY_IDX >= 0){
+            (function(){
+              /* master55: イベント日の科目の詳細を先読みする（従来は
+                 今日分だけだった）。 */
+              var dE = new Date(ts);
+              var dowE = (dE.getDay() + 6) % 7;
               PERIODS.forEach(function(p){
-                var w = geoPeriodWindow(p.n);
+                var w = geoPeriodWindowOn(dE, p.n);
                 if (!w || w.start > Date.now()) return;
-                var c = courseAt(TODAY_IDX, p.n);
+                var c = courseAt(dowE, p.n);
                 if (c) codes[c.code] = 1;
               });
-            }
+            })();
             var codeList = Object.keys(codes);
             if (!codeList.length || typeof __ensureDetail !== "function"){ finishReconcile(); return; }
             var pending = codeList.length, finished = false;
@@ -8129,15 +8168,120 @@ window.__whenCoursesReady = function(cb){
         if (autoRecordFor(c.code, idx)) return -1;
         return idx;
       }
+      /* master55: attJudgeIdx の日付パラメータ版。遡及判定（過去日の
+         開催）から使う。ガードの内容・順序は attJudgeIdx と同一で、
+         日付に依存する部分（休講変更の照会日・開催回数の算出）だけを
+         対象日 ds で評価する。-2（詳細の遅延読込を開始したので今回は
+         見送る）の意味も同一。 */
+      function attJudgeIdxForDate(c, pn, ds){
+        if (!c || c.period === 8) return -1;
+        if (typeof isOnDemandRec === "function" && isOnDemandRec(c)) return -1; /* (bl) オンデマンド授業は位置情報で自動記録しない */
+        if (geoPerCourse[c.code] === false) return -1;
+        var ch = effChange(c.code, ds);
+        if (ch && ch.type === "cancel") return -1;
+        var idx = meetingIdxForDate(c, ds);
+        if (idx < 0) return -1;
+        if (!__detailReady(c.code) && !__attDetailTried[c.code]){
+          __attDetailTried[c.code] = true;
+          __ensureDetail(c.code, function(){ maybeAutoRecordAttendance(); });
+          return -2;
+        }
+        if (planConf(c) === "rule" && idx >= meetingsTotal(c)) return -1; /* 計画回数を超える開催には書かない */
+        if (attDel[meetingId(c, idx)]) return -1; /* 本人が削除した開催には自動で書き戻さない */
+        if (sessState[c.code] && sessState[c.code][idx]) return -1;      /* 本人記録は上書きしない */
+        if (autoRecordFor(c.code, idx)) return -1;
+        return idx;
+      }
+      /* master55（Sophia round61 移植）: 滞在ログの多日ドレイン。
+         保存済み滞在（入退域）を日ごとに仕分けし、今日だけでなく
+         遡及期間（14日）内の未判定の開催をすべて判定する。区間は
+         開始日のバケツに入れ、日付をまたぐ区間は終了日のバケツにも
+         入れる。欠席の証拠は必ずその日の分だけを使う。
+         駒澤には Sophia の ackPresence のような証拠の削除経路が無い
+         （getStayEvents は読み取り専用で、滞在ログの整理はネイ
+         ティブ側の経過日数・件数ルールだけ）ため、未判定の証拠が
+         判定パスの都合で破棄されることは構造的に無い（round61 の
+         ack 制限と等価以上）。 */
+      var geoDayJudgeBusy = false;
+      function geoJudgeStayLogDays(){
+        if (geoDayJudgeBusy || !stayLogAvailable()) return;
+        var nowMs = Date.now();
+        var lbDay = new Date(); lbDay.setHours(0, 0, 0, 0); lbDay.setDate(lbDay.getDate() - GEO_LOOKBACK_DAYS);
+        var lbStartMs = lbDay.getTime();
+        var intervals = geoStayIntervals();
+        var dayIv = {}, dayEv = {};
+        intervals.forEach(function(iv){
+          var endEff = (iv.end != null) ? iv.end : Math.min(nowMs, iv.lastInside + GEO_PRESENCE_LEAD_MS);
+          var d0 = new Date(iv.start); d0.setHours(0, 0, 0, 0);
+          var d1 = new Date(endEff); d1.setHours(0, 0, 0, 0);
+          for (var t = d0.getTime(); t <= d1.getTime(); t += 86400000){
+            if (t < lbStartMs) continue;
+            var dsk = classDateStr(new Date(t));
+            (dayIv[dsk] = dayIv[dsk] || []).push(iv);
+          }
+        });
+        stayEventsMerged().forEach(function(ev){
+          if (ev.ts < lbStartMs) return;
+          var dsk = classDateStr(new Date(ev.ts));
+          (dayEv[dsk] = dayEv[dsk] || []).push(ev.ts);
+        });
+        /* ライブ実測中の滞在は、今日の証拠としても数える */
+        if (geoKnown && geoOnCampus && geoPresenceSince){
+          var tds = todayStr();
+          (dayEv[tds] = dayEv[tds] || []).push(geoPresenceSince);
+        }
+        var finishDrain = function(){
+          geoDayJudgeBusy = false;
+          var dayKeys = {};
+          Object.keys(dayIv).forEach(function(k){ dayKeys[k] = 1; });
+          Object.keys(dayEv).forEach(function(k){ dayKeys[k] = 1; });
+          Object.keys(dayKeys).sort().forEach(function(ds){
+            geoJudgeStartTimesForDate(ds, dayIv[ds] || [], dayEv[ds] || []);
+          });
+        };
+        /* 計画回数ガード（planConf=rule）は科目の plan（rich 由来）が
+           読めていないと meetingsTotal=0 で全コマを弾くため、遡及
+           期間内の対象科目の詳細を先に読み込んでから判定する。
+           読み込みが終わるまでは busy にして二重の判定パスを走ら
+           せない。証拠はネイティブ側に残るので、途中で落ちても
+           次回の回収で判定できる。全科目の詳細が既に読めている
+           場合は同期的に判定する（従来の即時判定を保つ）。 */
+        var codes = {};
+        for (var back = 0; back <= GEO_LOOKBACK_DAYS; back++){
+          var dd = new Date(); dd.setHours(0, 0, 0, 0); dd.setDate(dd.getDate() - back);
+          var dow2 = (dd.getDay() + 6) % 7;
+          PERIODS.forEach(function(p){
+            var w = geoPeriodWindowOn(dd, p.n);
+            if (!w || w.start > nowMs) return;
+            var c = courseAt(dow2, p.n);
+            if (c) codes[c.code] = 1;
+          });
+        }
+        var pendingCodes = Object.keys(codes).filter(function(code){ return !__detailReady(code); });
+        if (!pendingCodes.length || typeof __ensureDetail !== "function"){ finishDrain(); return; }
+        geoDayJudgeBusy = true;
+        var pending = pendingCodes.length, finished = false;
+        var doneOne = function(){
+          if (finished) return;
+          if (--pending <= 0){ finished = true; finishDrain(); }
+        };
+        pendingCodes.forEach(function(code){
+          try { __ensureDetail(code, doneOne); } catch (e) { doneOne(); }
+        });
+        setTimeout(function(){ if (!finished){ finished = true; finishDrain(); } }, 15000);
+      }
       function maybeAutoRecordAttendance(){
         if (!geoEnabled) return;
-        if (TODAY_IDX < 0) return;
         if (stayLogAvailable()){
-          /* 開始時刻を過ぎた当日の全コマを滞在区間ベースで判定する
-             （起動中は再チェックのたび、次回起動時は遡及でここに来る） */
-          geoJudgeStartTimes(geoStayIntervals(), geoStayEvidenceTimes());
+          /* master55: 当日だけでなく遡及期間（14日）内の未判定の
+             開催を滞在区間ベースで判定する（起動中は再チェックの
+             たび、次回起動時は遡及でここに来る）。日曜の起動でも
+             過去日分は判定するので、TODAY_IDX のガードはこの経路
+             には掛けない。 */
+          geoJudgeStayLogDays();
           return;
         }
+        if (TODAY_IDX < 0) return;
         /* 滞在ログが無い環境（旧プラグイン・Web・Android watcher）では
            従来どおり現在fixによる出席のみ。欠席は付けない。 */
         if (!geoKnown || !geoOnCampus) return;
@@ -8150,6 +8294,21 @@ window.__whenCoursesReady = function(cb){
         if (idx < 0) return;
         geoAutos.push({ code: c.code, sessIdx: idx, kind: "a", why: "geo", ts: Date.now() });
         __save();
+      }
+      /* master55（Sophia round61 移植）: 時限開始の再判定（フォア
+         グラウンド中の補助）。主経路は保存プレゼンスの回収: 滞在
+         ログを取り直せば、その完了時に多日ドレインが走る。プロ
+         セス内メモリの geoPresenceSince は起動のたびにリセット
+         されるため、それだけに依存すると開始時刻を跨いだ再起動で
+         空振りする。加えて、開いている間に時限が始まったケースを
+         拾うため、現在の滞在でも当日分を即時に判定する。 */
+      function geoPeriodStartTick(){
+        if (!geoEnabled) return;
+        var plugin = campusFencePlugin();
+        if (plugin) refreshStayLog(plugin);
+        if (!geoPresenceOn || !geoPresenceTs) return;
+        var since = geoPresenceSince || geoPresenceTs;
+        geoJudgeStartTimes([{ start: since, lastInside: geoPresenceTs, end: null, live: true }], [since]);
       }
       function geoRecheck(){
         if (!geoEnabled) return;
@@ -20553,6 +20712,7 @@ function __splitGrading(rows){
       setInterval(webNotifTick, 30000); /* Web：開いている間のリマインド通知チェック */
       setTimeout(webNotifTick, 5000);
       setInterval(geoRecheck, 5 * 60 * 1000);
+      setInterval(geoPeriodStartTick, 60 * 1000); /* master55: 時限開始の再判定（保存プレゼンス回収＋当日即時判定） */
       document.addEventListener("visibilitychange", function(){ if (document.visibilityState === "visible") geoRecheck(); });
       requestAnimationFrame(layoutTabPill);
       window.addEventListener("resize", layoutTabPill);
