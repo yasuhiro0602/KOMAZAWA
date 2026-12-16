@@ -7700,6 +7700,30 @@ window.__whenCoursesReady = function(cb){
         }
         return false;
       }
+      /* master57: 精度込みの判定。点がエリア外でも、点＋精度半径の
+         円がどれかの判定円と重なれば「圏内の可能性が濃い」として
+         圏内扱いにする（Sophia 実証方式：屋内でよく出る 65〜165m
+         級の誤差を捨てない）。精度 0／不明では従来の点判定と一致
+         する。geoOnCampusAt 本体（点のみ）は他の呼び出し元の
+         ため無変更。 */
+      function geoCirclesAll(){
+        var out = [{ lat: GEO_CAMPUS.lat, lon: GEO_CAMPUS.lon, r: GEO_CAMPUS.radiusM }];
+        GEO_BLDGS.forEach(function(b){ out.push(b); });
+        out.push({ lat: GEO_CAMPUS_FUKASAWA.lat, lon: GEO_CAMPUS_FUKASAWA.lon, r: GEO_CAMPUS_FUKASAWA.radiusM });
+        GEO_BLDGS_FUKASAWA.forEach(function(b){ out.push(b); });
+        out.push({ lat: GEO_CAMPUS_TAMAGAWA.lat, lon: GEO_CAMPUS_TAMAGAWA.lon, r: GEO_CAMPUS_TAMAGAWA.radiusM });
+        GEO_BLDGS_TAMAGAWA.forEach(function(b){ out.push(b); });
+        return out;
+      }
+      function geoOnCampusAtAcc(lat, lon, accM){
+        if (geoOnCampusAt(lat, lon)) return true;
+        if (!(typeof accM === "number" && accM > 0)) return false;
+        var cs = geoCirclesAll();
+        for (var i = 0; i < cs.length; i++){
+          if (geoDistanceM(lat, lon, cs[i].lat, cs[i].lon) <= cs[i].r + accM) return true;
+        }
+        return false;
+      }
       var GEO_AUTO_LABEL = { a:"出席（駒沢で自動）", l:"遅刻（駒沢で自動）", x:"欠席（駒沢で自動）" };
       function curIdxFor(c){
         /* Meeting モデル: 今週の最初の開催の連番（0始まり）を返す。計画項目の番号ではない */
@@ -7869,7 +7893,11 @@ window.__whenCoursesReady = function(cb){
       }
       function applyGeoPosition(pos){
         /* 座標はこの判定にだけ使い、どこにも保存・送信しない */
-        geoOnCampus = geoOnCampusAt(pos.coords.latitude, pos.coords.longitude);
+        /* master57: 精度が分かる測位では、点＋精度半径の重なりで
+           判定する（geoOnCampusAtAcc）。精度不明なら従来の点判定。 */
+        geoOnCampus = (typeof pos.coords.accuracy === "number" && pos.coords.accuracy > 0)
+          ? geoOnCampusAtAcc(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy)
+          : geoOnCampusAt(pos.coords.latitude, pos.coords.longitude);
         geoKnown = true;
         geoLastCheck = Date.now();
         /* 座標はマップ表示のためメモリにだけ保持する。保存・送信はしない */
@@ -7988,6 +8016,35 @@ window.__whenCoursesReady = function(cb){
         if (!geoEnabled || TODAY_IDX < 0) return;
         geoJudgeStartTimesForDate(todayStr(), intervals, evidenceTimes);
       }
+      /* master57: 「証拠が無くて書かなかった」理由の内部診断。
+         欠席を書いた日と、証拠自体が無くて何も書かなかった日は、
+         後から区別できないと障害の切り分けができない。理由を
+         コード内に明示し、端末ローカル（localStorage
+         mikata-geo-diag-v1）と window.__geoDiagLog に残す。
+         画面には一切出さない（運営・内部確認用のみ。案内文の
+         追加はしない）。 */
+      function geoNoEvidenceReason(T, ev, intervals, trustOK){
+        if (geoStayMeta && geoStayMeta.registered === false) return "fence-not-registered";
+        if (geoStayMeta && typeof geoStayMeta.monitoringSince === "number" &&
+            geoStayMeta.monitoringSince > T) return "monitoring-started-after-class-start";
+        if (!trustOK) return "auth-not-always";
+        if (!(ev && ev.length) && !(intervals && intervals.length) &&
+            !(geoStayMeta && geoStayMeta.events && geoStayMeta.events.length) &&
+            geoStayLive.length === 0) return "no-stay-events";
+        return "no-evidence-before-start";
+      }
+      function geoDiagNote(ds, pn, reason){
+        try {
+          if (!window.__geoDiagLog) window.__geoDiagLog = [];
+          window.__geoDiagLog.push({ ds: ds, pn: pn, reason: reason, at: Date.now() });
+          var raw = localStorage.getItem("mikata-geo-diag-v1");
+          var obj = raw ? JSON.parse(raw) : {};
+          obj[ds + "|" + pn] = { reason: reason, at: Date.now() };
+          var keys = Object.keys(obj);
+          if (keys.length > 100) keys.slice(0, keys.length - 100).forEach(function(k){ delete obj[k]; });
+          localStorage.setItem("mikata-geo-diag-v1", JSON.stringify(obj));
+        } catch (e) {}
+      }
       /* master55: 遡及判定の対象期間（日数）。この期間内の未判定の
          開催は、滞在ログ回収のたびに日別にまとめて判定する。 */
       var GEO_LOOKBACK_DAYS = 14;
@@ -8025,9 +8082,9 @@ window.__whenCoursesReady = function(cb){
             __save();
             return;
           }
-          if (!geoAbsentTrustOK()) return;
+          if (!geoAbsentTrustOK()){ geoDiagNote(ds, p.n, geoNoEvidenceReason(T, ev, intervals, false)); return; }
           var evidenceBeforeT = ev.some(function(t){ return t <= T; });
-          if (!evidenceBeforeT && !lateEntry) return; /* T についてその日の証拠が無い */
+          if (!evidenceBeforeT && !lateEntry){ geoDiagNote(ds, p.n, geoNoEvidenceReason(T, ev, intervals, true)); return; } /* T についてその日の証拠が無い */
           geoAutos.push({ code: c.code, sessIdx: idx, kind: "x", why: "geo-absent", ts: Date.now() });
           __save();
         });
@@ -8085,29 +8142,61 @@ window.__whenCoursesReady = function(cb){
         try {
           plugin.getMonitorState().then(function(res){
             if (!res) return;
-            var ts = (typeof res.time === "number") ? res.time : 0;
-            if (!ts) return;
-            /* master55: 今日のイベントだけでなく、遡及期間（14日）
-               内のイベントをその日の判定に使う。期間外・未来は捨てる。 */
-            var evDay = new Date(ts); evDay.setHours(0, 0, 0, 0);
+            /* master57: getMonitorState は全条件のレコード
+               （records[]）を返す。従来は最新1件だけだったため、
+               今日の入場レコードが後の退場レコードに隠れて判定
+               材料から消えることがあった。全レコードをそれぞれ
+               の日付で判定する。records が無い旧プラグインでは
+               従来の単一レコード（state/time）に倒す。 */
+            var recs = [];
+            if (res.records && res.records.length){
+              res.records.forEach(function(r){
+                if (r && typeof r.time === "number" && r.time)
+                  recs.push({ state: r.state, ts: r.time });
+              });
+            } else if (typeof res.time === "number" && res.time){
+              recs.push({ state: res.state, ts: res.time });
+            }
+            /* master55: 遡及期間（14日）内のイベントだけを、その日の
+               判定に使う。期間外・未来は捨てる。 */
             var lbDayR = new Date(); lbDayR.setHours(0, 0, 0, 0); lbDayR.setDate(lbDayR.getDate() - GEO_LOOKBACK_DAYS);
-            if (evDay.getTime() < lbDayR.getTime() || ts > Date.now()) return;
-            var evDs = classDateStr(new Date(ts));
-            if (res.state !== "satisfied" && res.state !== "unsatisfied") return;
-            var isEntry = res.state === "satisfied";
+            var nowMs = Date.now();
+            recs = recs.filter(function(r){
+              if (r.state !== "satisfied" && r.state !== "unsatisfied") return false;
+              if (r.ts > nowMs) return false;
+              var d = new Date(r.ts); d.setHours(0, 0, 0, 0);
+              return d.getTime() >= lbDayR.getTime();
+            });
+            if (!recs.length) return;
             var key = "mikata-clmon-reconciled-v1::" + (window.__fsUid || "guest");
             var seen = 0;
             try { seen = parseInt(localStorage.getItem(key) || "0", 10) || 0; } catch (e) {}
-            if (isEntry && ts <= seen) return;
+            /* 照合済みの入場は対象から外す（退場レコードは冪等な
+               ので常に対象）。 */
+            var work = recs.filter(function(r){
+              return !(r.state === "satisfied" && r.ts <= seen);
+            });
+            if (!work.length) return;
             var finishReconcile = function(){
-              if (isEntry){
-                try { localStorage.setItem(key, String(ts)); } catch (e) {}
-                geoJudgeStartTimesForDate(evDs, [{ start: ts, lastInside: ts, end: null }], [ts]);
-              } else {
-                /* 退場イベントだけがある: その時刻には外に出ていた
-                   証拠として、イベント日の欠席判定に使う（信頼条件は
-                   geoJudgeStartTimesForDate 側）。 */
-                geoJudgeStartTimesForDate(evDs, [], [ts]);
+              var maxJudged = seen;
+              work.forEach(function(r){
+                var evDs = classDateStr(new Date(r.ts));
+                if (r.state === "satisfied"){
+                  geoJudgeStartTimesForDate(evDs, [{ start: r.ts, lastInside: r.ts, end: null }], [r.ts]);
+                  if (r.ts > maxJudged) maxJudged = r.ts;
+                } else {
+                  /* 退場イベントだけがある: その時刻には外に出て
+                     いた証拠として、イベント日の欠席判定に使う
+                     （信頼条件は geoJudgeStartTimesForDate 側）。 */
+                  geoJudgeStartTimesForDate(evDs, [], [r.ts]);
+                }
+              });
+              /* master57: dedupe キーは判定パスを通過した後にだけ
+                 進める。従来は判定の前に書いていたため、詳細未読
+                 込などで判定が見送られた入場が「照合済み」として
+                 消費され、二度と判定されなかった。 */
+              if (maxJudged > seen){
+                try { localStorage.setItem(key, String(maxJudged)); } catch (e) {}
               }
               /* 滞在ログ側の取り込みも最新化しておく */
               refreshStayLog(plugin);
@@ -8117,10 +8206,8 @@ window.__whenCoursesReady = function(cb){
                から判定する（読み込みが終わるまで照合済みにしないので、
                途中で落ちても次回起動で再照合できる）。 */
             var codes = {};
-            (function(){
-              /* master55: イベント日の科目の詳細を先読みする（従来は
-                 今日分だけだった）。 */
-              var dE = new Date(ts);
+            work.forEach(function(r){
+              var dE = new Date(r.ts);
               var dowE = (dE.getDay() + 6) % 7;
               PERIODS.forEach(function(p){
                 var w = geoPeriodWindowOn(dE, p.n);
@@ -8128,7 +8215,7 @@ window.__whenCoursesReady = function(cb){
                 var c = courseAt(dowE, p.n);
                 if (c) codes[c.code] = 1;
               });
-            })();
+            });
             var codeList = Object.keys(codes);
             if (!codeList.length || typeof __ensureDetail !== "function"){ finishReconcile(); return; }
             var pending = codeList.length, finished = false;
@@ -8235,6 +8322,12 @@ window.__whenCoursesReady = function(cb){
           var dayKeys = {};
           Object.keys(dayIv).forEach(function(k){ dayKeys[k] = 1; });
           Object.keys(dayEv).forEach(function(k){ dayKeys[k] = 1; });
+          /* master57: 証拠ゼロの日は dayIv/dayEv のどちらにも現れず、
+             判定関数に到達すらしない（欠席には証拠が要るため判定
+             結果は変わらないが、「証拠が無かった」こと自体が
+             どこにも残らなかった）。今日だけは証拠が無くても必ず
+             評価し、書かなかった理由を geoDiagNote に残す。 */
+          dayKeys[todayStr()] = 1;
           Object.keys(dayKeys).sort().forEach(function(ds){
             geoJudgeStartTimesForDate(ds, dayIv[ds] || [], dayEv[ds] || []);
           });
@@ -8416,30 +8509,39 @@ window.__whenCoursesReady = function(cb){
         if (!ev || typeof ev.latitude !== "number" || typeof ev.longitude !== "number") return;
         /* master45: 永続キューから流れ着いた古すぎるfixは捨てる */
         if (typeof ev.time === "number" && Date.now() - ev.time > 24 * 60 * 60 * 1000) return;
-        if (ev.regionId && ev.regionId !== "manual" &&
-            !(typeof ev.accuracy === "number" && ev.accuracy > 250) &&
-            geoOnCampusAt(ev.latitude, ev.longitude)){
+        /* master57: 精度ゲートの是正。従来は accuracy > 250 のfixを
+           入域証拠からも表示からも丸ごと捨て、証拠の採否も点の
+           内側だけで決めていたため、屋内でよく出る 65〜165m 級の
+           誤差のfixが、判定エリアの建物にかかっていても証拠に
+           ならなかった。Sophia 実証方式に合わせ、採否は「点＋
+           精度半径の円が判定エリアの円と重なるか」
+           （geoOnCampusAtAcc）で決める。粗いfix（> 250m）でも
+           重なりがあれば受理しつつ、ワンショットを1回だけ取り
+           直して精度を上げる。重なりも無い粗いfixだけは従来
+           どおり記録にも表示にも使わない。 */
+        var acc = (typeof ev.accuracy === "number" && ev.accuracy > 0) ? ev.accuracy : 0;
+        var overlap = geoOnCampusAtAcc(ev.latitude, ev.longitude, acc);
+        if (ev.regionId && ev.regionId !== "manual" && overlap){
           /* master48: 入域を滞在イベントとして保持する（開始時刻判定の
-             材料）。精密かつ判定エリア内のfixだけを証拠にする（粗いfix・
-             エリア外fixは入域の証拠にしない。ネイティブ保存ログが正）。
-             時刻はネイティブが付けた入域時刻を優先する。 */
+             材料）。時刻はネイティブが付けた入域時刻を優先する。
+             master57: 証拠の採否は点ではなく精度込みの重なりで決める。 */
           geoStayLive.push({ kind: "in", regionId: ev.regionId,
             ts: (typeof ev.entryTime === "number" ? ev.entryTime :
                  (typeof ev.time === "number" ? ev.time : Date.now())) });
         }
-        if (typeof ev.accuracy === "number" && ev.accuracy > 250){
-          /* master45: 粗すぎる測位は記録にも表示にも使わない（master42
-             の契約どおり未取得扱い）が、黙って捨てずワンショットを
-             1回だけ取り直す。取り直したfixも粗ければそれ以上は追わない。 */
+        if (acc > 250){
           if (!geoCoarseRetryUsed){
             geoCoarseRetryUsed = true;
             setTimeout(function(){ requestNativeCurrentFix(); }, 2500);
           }
-          return;
+          if (!overlap) return;
+        } else {
+          geoCoarseRetryUsed = false;
         }
-        geoCoarseRetryUsed = false;
-        /* ワンショット実測を Web 測位と同じ形に包んで同じ経路へ */
-        applyGeoPosition({ coords: { latitude: ev.latitude, longitude: ev.longitude } });
+        /* ワンショット実測を Web 測位と同じ形に包んで同じ経路へ。
+           master57: 精度も渡し、applyGeoPosition 側でも重なり判定する。 */
+        applyGeoPosition({ coords: { latitude: ev.latitude, longitude: ev.longitude,
+          accuracy: (typeof ev.accuracy === "number" ? ev.accuracy : undefined) } });
       }
       /* master45 (Sophia pattern): ネイティブのワンショット測位を
          能動的に取りに行く共通経路。geoRecheck と粗いfixの取り直しと

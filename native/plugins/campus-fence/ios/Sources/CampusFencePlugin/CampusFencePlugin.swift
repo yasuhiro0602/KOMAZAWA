@@ -71,6 +71,17 @@ import UIKit
 ///   creation is single-flight, fetchRecords never creates a
 ///   monitor, and the first record read from the fresh monitor
 ///   only establishes the reconcile baseline (see the helper).
+/// - master57 (2026-12-16): full-chain audit (record -> retain ->
+///   judge). Stay-event retention 7 d / 300 -> 21 d / 1000 (the
+///   14-day judgement window must never outlive its evidence);
+///   pending-fix cap 10 -> 50, entry queue cap 20 -> 200;
+///   retroCheckCLMonitor is no longer today-only (14-day window);
+///   a CHANGED CLMonitor record now updates the reconcile
+///   baseline and is reported exactly once; getMonitorState
+///   returns every condition's record (records[]), not only the
+///   newest; SLC fence containment uses circle overlap including
+///   the fix's accuracy radius. Desk evidence only until the
+///   fixes are proven on a real device.
 /// - `startUpdatingLocation` is never called anywhere in this plugin.
 /// - `requestCurrentFix` (Komazawa master42, 2026-12-12) lets JS ask
 ///   for the same one-shot fix on demand — used when the map tab
@@ -305,8 +316,13 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
     // MARK: - Durable pending queue (master45)
 
     /// Fixes buffered for JS, persisted in UserDefaults so they
-    /// survive process termination/suspension. Capped at 10; entries
-    /// whose fix time is older than 24 h are dropped on read/write.
+    /// survive process termination/suspension. Capped at 50
+    /// (master57: was 10 — a busy week of fence crossings could
+    /// push an unjudged entry's fix out before JS drained it);
+    /// entries whose fix time is older than 24 h are dropped on
+    /// read/write (a fix's entryTime is only attachable within
+    /// minutes, and the durable entry/stay records are the actual
+    /// judgement evidence — the fix queue is a delivery buffer).
     private func loadPendingFixes() -> [PluginCallResultData] {
         let raw = UserDefaults.standard.array(forKey: defaultsPendingKey) as? [PluginCallResultData] ?? []
         let cutoff = Date().timeIntervalSince1970 * 1000 - 24 * 3600 * 1000
@@ -319,8 +335,8 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
     private func appendPendingFix(_ fix: PluginCallResultData) {
         var fixes = loadPendingFixes()
         fixes.append(fix)
-        if fixes.count > 10 {
-            fixes.removeFirst(fixes.count - 10)
+        if fixes.count > 50 {
+            fixes.removeFirst(fixes.count - 50)
         }
         UserDefaults.standard.set(fixes, forKey: defaultsPendingKey)
     }
@@ -341,8 +357,8 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
         pendingEntryTimes[regionId] = now
         var entries = UserDefaults.standard.array(forKey: defaultsEntriesKey) as? [PluginCallResultData] ?? []
         entries.append(["regionId": regionId, "time": NSNumber(value: Int(now * 1000))])
-        if entries.count > 20 {
-            entries.removeFirst(entries.count - 20)
+        if entries.count > 200 {
+            entries.removeFirst(entries.count - 200)
         }
         UserDefaults.standard.set(entries, forKey: defaultsEntriesKey)
         var last = UserDefaults.standard.dictionary(forKey: defaultsLastEntryKey) as? [String: Double] ?? [:]
@@ -361,13 +377,20 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
     // MARK: - Stay-event log (master48)
 
     /// Durable entry/exit log the JS start-time judgement reads.
-    /// Capped at 300 events; events older than 7 days are dropped on
-    /// read/write. The per-region inside-state map is updated in the
-    /// same write, so the SLC branch can tell "left the fence" from
+    /// Capped at 1000 events; events older than 21 days are dropped
+    /// on read/write (master57: was 300 events / 7 days — SHORTER
+    /// than the JS 14-day judgement window, so evidence for days
+    /// 8-14 was destroyed before it could ever be judged. 21 days
+    /// = the 14-day window + a 7-day margin for a device that
+    /// stays closed over a holiday week; at roughly 10 in/out
+    /// events per campus day, 1000 events is about 50 campus
+    /// days, so the age rule binds first in practice). The
+    /// per-region inside-state map is updated in the same write,
+    /// so the SLC branch can tell "left the fence" from
     /// "was never in".
     private func loadStayEvents() -> [PluginCallResultData] {
         let raw = UserDefaults.standard.array(forKey: defaultsStayEventsKey) as? [PluginCallResultData] ?? []
-        let cutoff = Date().timeIntervalSince1970 * 1000 - 7 * 24 * 3600 * 1000
+        let cutoff = Date().timeIntervalSince1970 * 1000 - 21 * 24 * 3600 * 1000
         return raw.filter { ev in
             guard let t = Self.doubleValue(ev["time"]) else { return false }
             return t >= cutoff
@@ -381,8 +404,8 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
             "regionId": regionId,
             "time": NSNumber(value: Int(date.timeIntervalSince1970 * 1000))
         ])
-        if events.count > 300 {
-            events.removeFirst(events.count - 300)
+        if events.count > 1000 {
+            events.removeFirst(events.count - 1000)
         }
         UserDefaults.standard.set(events, forKey: defaultsStayEventsKey)
         var inside = UserDefaults.standard.dictionary(forKey: defaultsInsideKey) as? [String: Bool] ?? [:]
@@ -434,15 +457,16 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
         }
     }
 
-    /// master50 (round55 port): the newest CLMonitor lastEvent
-    /// across all fence conditions, as plain values for the JS
+    /// master50 (round55 port): the CLMonitor lastEvents across
+    /// all fence conditions, as plain values for the JS
     /// reconcileMonitorState. Sophia round55/57 shape: called
     /// directly (no queue hop — the master51 main-queue hop is
     /// removed), it (re)starts the monitor layer if appropriate and
     /// reports "unknown" unless fences are enabled and permission
     /// is Always. The records themselves are computed by
-    /// CampusMonitorHelper.fetchRecords; this method only picks
-    /// the newest one. Pre-iOS 17: state "unknown".
+    /// CampusMonitorHelper.fetchRecords. master57: the result now
+    /// carries every record (records[]) alongside the legacy
+    /// newest-only fields. Pre-iOS 17: state "unknown".
     @objc func getMonitorState(_ call: CAPPluginCall) {
         if #available(iOS 17.0, *) {
             startMonitorIfAppropriate()
@@ -455,14 +479,21 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
                 return call.resolve(["state": "unknown"])
             }
             monitorHelper().fetchRecords(conditions: conditions) { records in
+                // master57: return EVERY condition's record, not
+                // only the newest — a today's entry for one campus
+                // was hidden behind a later exit record and never
+                // reached the JS reconcile. The legacy newest
+                // state/time/regionId fields are kept for old JS.
+                var arr: [PluginCallResultData] = []
                 var best: (id: String, state: String, timeMs: Int)? = nil
                 for rec in records {
+                    arr.append(["state": rec.state, "time": Double(rec.timeMs), "regionId": rec.id])
                     if best == nil || rec.timeMs > best!.timeMs { best = rec }
                 }
                 if let b = best {
-                    call.resolve(["state": b.state, "time": Double(b.timeMs), "regionId": b.id])
+                    call.resolve(["state": b.state, "time": Double(b.timeMs), "regionId": b.id, "records": arr])
                 } else {
-                    call.resolve(["state": "unknown"])
+                    call.resolve(["state": "unknown", "records": arr])
                 }
             }
         } else {
@@ -672,9 +703,13 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
                 for rec in records {
                     guard rec.state == "satisfied" else { continue }
                     let date = Date(timeIntervalSince1970: Double(rec.timeMs) / 1000)
-                    // Only same-day events can still matter to the
-                    // JS start-time judgement; older ones are history.
-                    guard Calendar.current.isDateInToday(date) else { continue }
+                    // master57: the window matches the JS drain —
+                    // 14 days back, never the future. (Was: today
+                    // only, the last today-only gate in the chain;
+                    // a past-day entry replayed here is judged by
+                    // the JS drain on its own date.)
+                    let cutoff = Date().addingTimeInterval(-14 * 24 * 3600)
+                    guard date >= cutoff && date <= Date() else { continue }
                     if Double(rec.timeMs) / 1000 > self.lastHandledEntryTime(regionId: rec.id) + 1 {
                         self.handleRetroEntry(regionId: rec.id, at: date)
                     }
@@ -737,7 +772,12 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
                   let lon = Self.doubleValue(dict["longitude"] ?? dict["lon"]),
                   let radius = Self.doubleValue(dict["radius"] ?? dict["radiusM"]) else { continue }
             let centre = CLLocation(latitude: lat, longitude: lon)
-            if location.distance(from: centre) <= radius {
+            // master57: circle overlap including the fix's accuracy
+            // radius (was: point-only), matching the JS
+            // geoOnCampusAtAcc approach — an indoor SLC fix with
+            // 65-165 m of error whose point lands just outside the
+            // fence still produces its entry evidence.
+            if location.distance(from: centre) <= radius + max(location.horizontalAccuracy, 0) {
                 containingId = (dict["id"] as? String) ?? "campus"
                 break
             }
@@ -1135,7 +1175,9 @@ final class CampusMonitorHelper {
     /// reconcile baseline (see baselineDefaultsKey): it is
     /// withheld, and the same record read again on a later launch
     /// is still withheld — only a record that CHANGES afterwards
-    /// is reported as a transition.
+    /// is reported as a transition. master57: reporting a change
+    /// also moves the baseline to that change, so every
+    /// transition is reported exactly once.
     func fetchRecords(conditions: [(id: String, latitude: Double, longitude: Double, radius: Double)],
                       completion: @escaping ([(id: String, state: String, timeMs: Int)]) -> Void) {
         Task { [weak self] in
@@ -1173,9 +1215,17 @@ final class CampusMonitorHelper {
                         // record read for this condition is stored
                         // and withheld; only a later CHANGE is a
                         // real transition worth reporting.
+                        // master57: a changed record now UPDATES
+                        // the baseline before being reported, so
+                        // each transition is reported exactly once
+                        // (was: the baseline stayed at the first
+                        // record forever, so the same changed
+                        // record was re-reported on every fetch).
                         let pair = "\(self.name)|\(id)|\(state)|\(timeMs)"
                         if let known = baseline[id] {
                             if known == pair { continue }
+                            baseline[id] = pair
+                            baselineChanged = true
                         } else {
                             baseline[id] = pair
                             baselineChanged = true
