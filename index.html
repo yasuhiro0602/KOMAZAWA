@@ -7724,6 +7724,33 @@ window.__whenCoursesReady = function(cb){
         }
         return false;
       }
+      /* master58（Sophia #396 / round63 第2弾 移植）: 粗い測位
+         （accuracy > 250m）の三値判定。master57 の geoOnCampusAtAcc
+         は精度の大きさによらず「重なり＝圏内」だったため、中心が
+         キャンパス外にある粗い測位でも誤差円が建物円に触れるだけ
+         で滞在が開き、出席側に化ける余地があった。round63 の規則
+         では、誤差円の全体がどれか1つの判定円に収まるときだけ
+         「確実に圏内」とする（収まるなら中心は必ず円内にあるの
+         で、圏外の測位が出席に化けることはない）。収まらない粗い
+         測位は「不明」として、滞在を開くことも閉じることも、現在
+         滞在を終わらせることもしない。
+         250m 以下は master57 の重なり規則をそのまま維持する
+         （屋内 65〜165m 級の証拠救済を点判定へ後退させない）。 */
+      function geoCertainlyInside(lat, lon, accM){
+        if (!(typeof accM === "number" && accM > 0)) return false;
+        var cs = geoCirclesAll();
+        for (var i = 0; i < cs.length; i++){
+          if (geoDistanceM(lat, lon, cs[i].lat, cs[i].lon) + accM <= cs[i].r) return true;
+        }
+        return false;
+      }
+      /* 測位1件の内外判定: true=圏内、false=圏外、null=不明
+         （粗すぎて断定できない）。 */
+      function geoFixVerdict(lat, lon, accM){
+        var acc = (typeof accM === "number" && accM > 0) ? accM : 0;
+        if (acc > 250) return geoCertainlyInside(lat, lon, acc) ? true : null;
+        return geoOnCampusAtAcc(lat, lon, acc);
+      }
       var GEO_AUTO_LABEL = { a:"出席（駒沢で自動）", l:"遅刻（駒沢で自動）", x:"欠席（駒沢で自動）" };
       function curIdxFor(c){
         /* Meeting モデル: 今週の最初の開催の連番（0始まり）を返す。計画項目の番号ではない */
@@ -7893,10 +7920,25 @@ window.__whenCoursesReady = function(cb){
       }
       function applyGeoPosition(pos){
         /* 座標はこの判定にだけ使い、どこにも保存・送信しない */
+        /* master58: 粗い測位（accuracy > 250m）で「確実に圏内」と
+           言えないものは三値判定の「不明」: マップ表示の座標だけ
+           更新し、在圏状態（滞在の開始・終了）には触れず、判定も
+           起こさない。従来は重なりだけで圏内扱いになり、中心が
+           圏外の粗い測位が滞在を開く余地があった。 */
+        var __accP = (typeof pos.coords.accuracy === "number" && pos.coords.accuracy > 0)
+          ? pos.coords.accuracy : 0;
+        if (__accP > 250 && !geoCertainlyInside(pos.coords.latitude, pos.coords.longitude, __accP)){
+          geoKnown = true;
+          geoLastCheck = Date.now();
+          geoLastLat = pos.coords.latitude; geoLastLon = pos.coords.longitude; geoPermDenied = false;
+          renderGeoChip();
+          renderMapMe();
+          return;
+        }
         /* master57: 精度が分かる測位では、点＋精度半径の重なりで
            判定する（geoOnCampusAtAcc）。精度不明なら従来の点判定。 */
-        geoOnCampus = (typeof pos.coords.accuracy === "number" && pos.coords.accuracy > 0)
-          ? geoOnCampusAtAcc(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy)
+        geoOnCampus = __accP > 0
+          ? geoOnCampusAtAcc(pos.coords.latitude, pos.coords.longitude, __accP)
           : geoOnCampusAt(pos.coords.latitude, pos.coords.longitude);
         geoKnown = true;
         geoLastCheck = Date.now();
@@ -8195,7 +8237,16 @@ window.__whenCoursesReady = function(cb){
                  進める。従来は判定の前に書いていたため、詳細未読
                  込などで判定が見送られた入場が「照合済み」として
                  消費され、二度と判定されなかった。 */
-              if (maxJudged > seen){
+              /* master58（Sophia round63 のカタログ・ゲート ack の
+                 駒澤写像）: 科目カタログ（COURSES）がまだ読めて
+                 いない状態では courseAt が全コマ null を返し、判定
+                 が1件も成立していない。その状態で dedupe キーを
+                 進めると、入場イベントが「照合済み」として消費
+                 され二度と判定されない。カタログが読めている
+                 ときだけキーを進める（滞在ログ側に JS の ack は
+                 存在しないため、駒澤で証拠を消費するのはここ
+                 だけ）。 */
+              if (maxJudged > seen && COURSES && COURSES.length){
                 try { localStorage.setItem(key, String(maxJudged)); } catch (e) {}
               }
               /* 滞在ログ側の取り込みも最新化しておく */
@@ -8317,8 +8368,10 @@ window.__whenCoursesReady = function(cb){
           var tds = todayStr();
           (dayEv[tds] = dayEv[tds] || []).push(geoPresenceSince);
         }
+        var geoDrainWatchdog = null;
         var finishDrain = function(){
           geoDayJudgeBusy = false;
+          if (geoDrainWatchdog){ clearTimeout(geoDrainWatchdog); geoDrainWatchdog = null; }
           var dayKeys = {};
           Object.keys(dayIv).forEach(function(k){ dayKeys[k] = 1; });
           Object.keys(dayEv).forEach(function(k){ dayKeys[k] = 1; });
@@ -8353,6 +8406,14 @@ window.__whenCoursesReady = function(cb){
         var pendingCodes = Object.keys(codes).filter(function(code){ return !__detailReady(code); });
         if (!pendingCodes.length || typeof __ensureDetail !== "function"){ finishDrain(); return; }
         geoDayJudgeBusy = true;
+        /* master58（Sophia round63 移植）: busy のウォッチドッグ。
+           詳細先読みには既に15秒の強制終了があるが、busy フラグ
+           自体には独立した解除が無く、想定外の経路で立ったまま
+           になると以降のドレインが全部黙って止まる。30秒で
+           フラグだけを強制解除する（判定の強制や証拠の消費は
+           しない。証拠はネイティブ側に残るため、解除しても
+           失われない）。 */
+        geoDrainWatchdog = setTimeout(function(){ geoDayJudgeBusy = false; geoDrainWatchdog = null; }, 30000);
         var pending = pendingCodes.length, finished = false;
         var doneOne = function(){
           if (finished) return;
@@ -8520,8 +8581,12 @@ window.__whenCoursesReady = function(cb){
            直して精度を上げる。重なりも無い粗いfixだけは従来
            どおり記録にも表示にも使わない。 */
         var acc = (typeof ev.accuracy === "number" && ev.accuracy > 0) ? ev.accuracy : 0;
-        var overlap = geoOnCampusAtAcc(ev.latitude, ev.longitude, acc);
-        if (ev.regionId && ev.regionId !== "manual" && overlap){
+        /* master58: 採否は三値判定（geoFixVerdict）で決める。
+           250m 以下は master57 の重なり規則のまま、250m 超は
+           「確実に圏内」のときだけ圏内とし、それ以外は不明
+           （滞在を開かない）。 */
+        var verdict = geoFixVerdict(ev.latitude, ev.longitude, acc);
+        if (ev.regionId && ev.regionId !== "manual" && verdict === true){
           /* master48: 入域を滞在イベントとして保持する（開始時刻判定の
              材料）。時刻はネイティブが付けた入域時刻を優先する。
              master57: 証拠の採否は点ではなく精度込みの重なりで決める。 */
@@ -8534,7 +8599,10 @@ window.__whenCoursesReady = function(cb){
             geoCoarseRetryUsed = true;
             setTimeout(function(){ requestNativeCurrentFix(); }, 2500);
           }
-          if (!overlap) return;
+          /* master58: 粗い測位は「確実に圏内」のときだけ通常経路
+             （applyGeoPosition）へ進める。不明なら証拠にも現在
+             滞在の更新にも使わない（取り直しは上の1回だけ）。 */
+          if (verdict !== true) return;
         } else {
           geoCoarseRetryUsed = false;
         }
