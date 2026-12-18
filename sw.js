@@ -10,7 +10,7 @@
 //   a placeholder and replaces it with the first 10 hex chars of the built
 //   index.html MD5 (as Sophia's deploy_prototype.py does), so every index
 //   change yields a byte-different sw.js and the old cache is dropped.
-const VERSION = "71f0dda21b";
+const VERSION = "e14b0e29e0";
 const CACHE_NAME = "komazawa-" + VERSION;
 
 const PRECACHE_URLS = [

@@ -4285,7 +4285,7 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
           html += '<button class="cell course' + (isCancel ? " cancelled" : "") + ((nowP === p.n && di === TODAY_IDX) ? " nowcell" : "") + '" style="background:' + (isCancel ? "#E9E3DB" : r.bg) + ";color:" + (isCancel ? r.dark : r.ink) + '" data-course="' + r.code + '" data-day="' + r.cd + '" data-period="' + r.period + '" aria-label="' + (useChg ? r.aria : r.ariaBase) + '">' +
             (useChg ? '<span class="chg-badge ' + (isCancel ? "cb-cancel" : "cb-room") + '">' + (isCancel ? "休" : r.chgLabel) + "</span>" : "") +
             '<span class="cn' + r.titleCls + '">' + r.titleHtml + "</span>" +
-            '<span class="room" style="color:' + (isCancel ? r.dark : r.pill) + '">' + (useChg === "room" ? r.roomChgHtml : r.roomHtml) + "</span></button>";
+            ((useChg === "room" ? r.roomChgHtml : r.roomHtml) ? '<span class="room" style="color:' + (isCancel ? r.dark : r.pill) + '">' + (useChg === "room" ? r.roomChgHtml : r.roomHtml) + "</span>" : "") + "</button>";
         } else {
           html += '<button type="button" class="cell empty" data-add-day="' + di + '" data-add-period="' + p.n + '" aria-label="' + DAYS[di] + p.n + '限は空いています。タップして授業を追加"></button>';
         }
@@ -4299,7 +4299,7 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
         if (r){
           html += '<button class="cell course" style="background:' + r.bg + ";color:" + r.ink + '" data-course="' + r.code + '" data-day="' + r.cd + '" data-period="' + r.period + '" aria-label="' + r.aria + '">' +
             '<span class="cn' + r.titleCls + '">' + r.titleHtml + "</span>" +
-            '<span class="room" style="color:' + r.pill + '">' + r.roomHtml + "</span></button>";
+            (r.roomHtml ? '<span class="room" style="color:' + r.pill + '">' + r.roomHtml + "</span>" : "") + "</button>";
         } else {
           html += '<button type="button" class="cell empty" data-add-day="' + di + '" data-add-period="7" aria-label="' + DAYS[di] + ' オンデマンドは空いています。タップして授業を追加"></button>';
         }
@@ -7300,6 +7300,347 @@ window.__whenCoursesReady = function(cb){
         window.__odClonesDone = true;
       };
       window.__applyOdClones();
+      /* ===== 通年科目（2026-12-18、Sophia 本番 #400 移植） =====
+         回数だけでは判定しない。駒澤の科目データは変換時に通年科目を
+         前期・後期の2レコードへ分割済みで、両レコードが通年分の
+         授業計画（全30回）をそのまま持っている。そのため従来は
+         秋学期でも第1〜15回側の計画・出欠を見せてしまい、出欠キー
+         （sessState[code] の通し番号）も前期と衝突していた。
+         対象は「前期・後期に分割された実レコードがあり、授業計画
+         30回が前半15回＋後半15回へ実際に分かれる」1,085科目のみ
+         （実データで全数検証）。計画の無い通年649科目、前半と後半が
+         同一文の2科目、4回しかない1科目は、計画が学期に分かれて
+         いないため対象外（Sophia が計画15回の卒業研究IIを通年扱い
+         しなかったのと同じ基準）。
+         扱い：授業計画と出欠は表示中の学期の範囲（春＝第1〜15回／
+         秋＝第16〜30回）に絞る。出欠のキーは従来どおり通年の通し
+         番号（0〜29）のままなので、保存済みの記録が別の回へずれる
+         ことはない。駒澤は両学期のレコードが実在するので
+         __ensureAnnualClones は複製を作らない（have チェックで
+         常に無追加）。Sophia と違い実レコード同士のため、
+         annualVirtual は付かない。 */
+      var __ANNUAL = {
+        "000311": { src: "spring", total: 30, split: 15 }, "000321": { src: "spring", total: 30, split: 15 }, "000331": { src: "spring", total: 30, split: 15 }, "000341": { src: "spring", total: 30, split: 15 },
+        "000351": { src: "spring", total: 30, split: 15 }, "000601": { src: "spring", total: 30, split: 15 }, "000701": { src: "spring", total: 30, split: 15 }, "000901": { src: "spring", total: 30, split: 15 },
+        "001001": { src: "spring", total: 30, split: 15 }, "001101": { src: "spring", total: 30, split: 15 }, "001301": { src: "spring", total: 30, split: 15 }, "001401": { src: "spring", total: 30, split: 15 },
+        "001501": { src: "spring", total: 30, split: 15 }, "001701": { src: "spring", total: 30, split: 15 }, "001801": { src: "spring", total: 30, split: 15 }, "001901": { src: "spring", total: 30, split: 15 },
+        "002001": { src: "spring", total: 30, split: 15 }, "002101": { src: "spring", total: 30, split: 15 }, "002201": { src: "spring", total: 30, split: 15 }, "002301": { src: "spring", total: 30, split: 15 },
+        "002401": { src: "spring", total: 30, split: 15 }, "002501": { src: "spring", total: 30, split: 15 }, "002601": { src: "spring", total: 30, split: 15 }, "002701": { src: "spring", total: 30, split: 15 },
+        "002801": { src: "spring", total: 30, split: 15 }, "003001": { src: "spring", total: 30, split: 15 }, "003101": { src: "spring", total: 30, split: 15 }, "003201": { src: "spring", total: 30, split: 15 },
+        "003301": { src: "spring", total: 30, split: 15 }, "003401": { src: "spring", total: 30, split: 15 }, "003521": { src: "spring", total: 30, split: 15 }, "003531": { src: "spring", total: 30, split: 15 },
+        "003541": { src: "spring", total: 30, split: 15 }, "004051": { src: "spring", total: 30, split: 15 }, "004052": { src: "spring", total: 30, split: 15 }, "004151": { src: "spring", total: 30, split: 15 },
+        "004152": { src: "spring", total: 30, split: 15 }, "004201": { src: "spring", total: 30, split: 15 }, "004351": { src: "spring", total: 30, split: 15 }, "004401": { src: "spring", total: 30, split: 15 },
+        "005301": { src: "spring", total: 30, split: 15 }, "005302": { src: "spring", total: 30, split: 15 }, "005401": { src: "spring", total: 30, split: 15 }, "005601": { src: "spring", total: 30, split: 15 },
+        "005801": { src: "spring", total: 30, split: 15 }, "006001": { src: "spring", total: 30, split: 15 }, "006301": { src: "spring", total: 30, split: 15 }, "006302": { src: "spring", total: 30, split: 15 },
+        "006601": { src: "spring", total: 30, split: 15 }, "006602": { src: "spring", total: 30, split: 15 }, "006801": { src: "spring", total: 30, split: 15 }, "006811": { src: "spring", total: 30, split: 15 },
+        "007101": { src: "spring", total: 30, split: 15 }, "007102": { src: "spring", total: 30, split: 15 }, "007201": { src: "spring", total: 30, split: 15 }, "007301": { src: "spring", total: 30, split: 15 },
+        "007401": { src: "spring", total: 30, split: 15 }, "007511": { src: "spring", total: 30, split: 15 }, "007601": { src: "spring", total: 30, split: 15 }, "007801": { src: "spring", total: 30, split: 15 },
+        "007901": { src: "spring", total: 30, split: 15 }, "008101": { src: "spring", total: 30, split: 15 }, "008201": { src: "spring", total: 30, split: 15 }, "008301": { src: "spring", total: 30, split: 15 },
+        "008401": { src: "spring", total: 30, split: 15 }, "008701": { src: "spring", total: 30, split: 15 }, "008711": { src: "spring", total: 30, split: 15 }, "008712": { src: "spring", total: 30, split: 15 },
+        "008911": { src: "spring", total: 30, split: 15 }, "009101": { src: "spring", total: 30, split: 15 }, "009102": { src: "spring", total: 30, split: 15 }, "009701": { src: "spring", total: 30, split: 15 },
+        "009702": { src: "spring", total: 30, split: 15 }, "010101": { src: "spring", total: 30, split: 15 }, "010102": { src: "spring", total: 30, split: 15 }, "010401": { src: "spring", total: 30, split: 15 },
+        "010402": { src: "spring", total: 30, split: 15 }, "010501": { src: "spring", total: 30, split: 15 }, "010502": { src: "spring", total: 30, split: 15 }, "011401": { src: "spring", total: 30, split: 15 },
+        "011402": { src: "spring", total: 30, split: 15 }, "011601": { src: "spring", total: 30, split: 15 }, "011602": { src: "spring", total: 30, split: 15 }, "011801": { src: "spring", total: 30, split: 15 },
+        "011802": { src: "spring", total: 30, split: 15 }, "011821": { src: "spring", total: 30, split: 15 }, "011822": { src: "spring", total: 30, split: 15 }, "011871": { src: "spring", total: 30, split: 15 },
+        "011872": { src: "spring", total: 30, split: 15 }, "012101": { src: "spring", total: 30, split: 15 }, "012201": { src: "spring", total: 30, split: 15 }, "012301": { src: "spring", total: 30, split: 15 },
+        "012401": { src: "spring", total: 30, split: 15 }, "012501": { src: "spring", total: 30, split: 15 }, "012601": { src: "spring", total: 30, split: 15 }, "012701": { src: "spring", total: 30, split: 15 },
+        "012801": { src: "spring", total: 30, split: 15 }, "012901": { src: "spring", total: 30, split: 15 }, "013001": { src: "spring", total: 30, split: 15 }, "013301": { src: "spring", total: 30, split: 15 },
+        "013401": { src: "spring", total: 30, split: 15 }, "013501": { src: "spring", total: 30, split: 15 }, "013601": { src: "spring", total: 30, split: 15 }, "013701": { src: "spring", total: 30, split: 15 },
+        "013801": { src: "spring", total: 30, split: 15 }, "013901": { src: "spring", total: 30, split: 15 }, "014001": { src: "spring", total: 30, split: 15 }, "014041": { src: "spring", total: 30, split: 15 },
+        "014201": { src: "spring", total: 30, split: 15 }, "014401": { src: "spring", total: 30, split: 15 }, "014601": { src: "spring", total: 30, split: 15 }, "014801": { src: "spring", total: 30, split: 15 },
+        "014901": { src: "spring", total: 30, split: 15 }, "015001": { src: "spring", total: 30, split: 15 }, "015101": { src: "spring", total: 30, split: 15 }, "015201": { src: "spring", total: 30, split: 15 },
+        "015241": { src: "spring", total: 30, split: 15 }, "015301": { src: "spring", total: 30, split: 15 }, "015401": { src: "spring", total: 30, split: 15 }, "015501": { src: "spring", total: 30, split: 15 },
+        "015601": { src: "spring", total: 30, split: 15 }, "015701": { src: "spring", total: 30, split: 15 }, "015801": { src: "spring", total: 30, split: 15 }, "015901": { src: "spring", total: 30, split: 15 },
+        "016001": { src: "spring", total: 30, split: 15 }, "016101": { src: "spring", total: 30, split: 15 }, "016201": { src: "spring", total: 30, split: 15 }, "016501": { src: "spring", total: 30, split: 15 },
+        "016502": { src: "spring", total: 30, split: 15 }, "016601": { src: "spring", total: 30, split: 15 }, "016602": { src: "spring", total: 30, split: 15 }, "016701": { src: "spring", total: 30, split: 15 },
+        "016702": { src: "spring", total: 30, split: 15 }, "016801": { src: "spring", total: 30, split: 15 }, "016802": { src: "spring", total: 30, split: 15 }, "016803": { src: "spring", total: 30, split: 15 },
+        "016804": { src: "spring", total: 30, split: 15 }, "016901": { src: "spring", total: 30, split: 15 }, "017001": { src: "spring", total: 30, split: 15 }, "017002": { src: "spring", total: 30, split: 15 },
+        "017101": { src: "spring", total: 30, split: 15 }, "017102": { src: "spring", total: 30, split: 15 }, "017103": { src: "spring", total: 30, split: 15 }, "017201": { src: "spring", total: 30, split: 15 },
+        "017202": { src: "spring", total: 30, split: 15 }, "017301": { src: "spring", total: 30, split: 15 }, "017302": { src: "spring", total: 30, split: 15 }, "017401": { src: "spring", total: 30, split: 15 },
+        "017501": { src: "spring", total: 30, split: 15 }, "017601": { src: "spring", total: 30, split: 15 }, "017801": { src: "spring", total: 30, split: 15 }, "017802": { src: "spring", total: 30, split: 15 },
+        "017803": { src: "spring", total: 30, split: 15 }, "017901": { src: "spring", total: 30, split: 15 }, "017902": { src: "spring", total: 30, split: 15 }, "017903": { src: "spring", total: 30, split: 15 },
+        "017904": { src: "spring", total: 30, split: 15 }, "018001": { src: "spring", total: 30, split: 15 }, "018101": { src: "spring", total: 30, split: 15 }, "018301": { src: "spring", total: 30, split: 15 },
+        "018401": { src: "spring", total: 30, split: 15 }, "018501": { src: "spring", total: 30, split: 15 }, "018601": { src: "spring", total: 30, split: 15 }, "018701": { src: "spring", total: 30, split: 15 },
+        "018901": { src: "spring", total: 30, split: 15 }, "019001": { src: "spring", total: 30, split: 15 }, "019101": { src: "spring", total: 30, split: 15 }, "019201": { src: "spring", total: 30, split: 15 },
+        "019301": { src: "spring", total: 30, split: 15 }, "019401": { src: "spring", total: 30, split: 15 }, "019501": { src: "spring", total: 30, split: 15 }, "019601": { src: "spring", total: 30, split: 15 },
+        "019801": { src: "spring", total: 30, split: 15 }, "019901": { src: "spring", total: 30, split: 15 }, "020001": { src: "spring", total: 30, split: 15 }, "020201": { src: "spring", total: 30, split: 15 },
+        "020301": { src: "spring", total: 30, split: 15 }, "020401": { src: "spring", total: 30, split: 15 }, "020501": { src: "spring", total: 30, split: 15 }, "020601": { src: "spring", total: 30, split: 15 },
+        "020701": { src: "spring", total: 30, split: 15 }, "020801": { src: "spring", total: 30, split: 15 }, "020901": { src: "spring", total: 30, split: 15 }, "021001": { src: "spring", total: 30, split: 15 },
+        "021051": { src: "spring", total: 30, split: 15 }, "021061": { src: "spring", total: 30, split: 15 }, "021101": { src: "spring", total: 30, split: 15 }, "021201": { src: "spring", total: 30, split: 15 },
+        "021401": { src: "spring", total: 30, split: 15 }, "021501": { src: "spring", total: 30, split: 15 }, "021601": { src: "spring", total: 30, split: 15 }, "021701": { src: "spring", total: 30, split: 15 },
+        "023101": { src: "spring", total: 30, split: 15 }, "023201": { src: "spring", total: 30, split: 15 }, "023301": { src: "spring", total: 30, split: 15 }, "023501": { src: "spring", total: 30, split: 15 },
+        "023601": { src: "spring", total: 30, split: 15 }, "023701": { src: "spring", total: 30, split: 15 }, "023801": { src: "spring", total: 30, split: 15 }, "023901": { src: "spring", total: 30, split: 15 },
+        "024301": { src: "spring", total: 30, split: 15 }, "024401": { src: "spring", total: 30, split: 15 }, "024501": { src: "spring", total: 30, split: 15 }, "024801": { src: "spring", total: 30, split: 15 },
+        "024901": { src: "spring", total: 30, split: 15 }, "025001": { src: "spring", total: 30, split: 15 }, "025101": { src: "spring", total: 30, split: 15 }, "025201": { src: "spring", total: 30, split: 15 },
+        "025301": { src: "spring", total: 30, split: 15 }, "025501": { src: "spring", total: 30, split: 15 }, "025701": { src: "spring", total: 30, split: 15 }, "025801": { src: "spring", total: 30, split: 15 },
+        "025802": { src: "spring", total: 30, split: 15 }, "025901": { src: "spring", total: 30, split: 15 }, "025902": { src: "spring", total: 30, split: 15 }, "026001": { src: "spring", total: 30, split: 15 },
+        "026002": { src: "spring", total: 30, split: 15 }, "026201": { src: "spring", total: 30, split: 15 }, "026611": { src: "spring", total: 30, split: 15 }, "026701": { src: "spring", total: 30, split: 15 },
+        "027101": { src: "spring", total: 30, split: 15 }, "027301": { src: "spring", total: 30, split: 15 }, "027401": { src: "spring", total: 30, split: 15 }, "027501": { src: "spring", total: 30, split: 15 },
+        "027601": { src: "spring", total: 30, split: 15 }, "027701": { src: "spring", total: 30, split: 15 }, "027801": { src: "spring", total: 30, split: 15 }, "027901": { src: "spring", total: 30, split: 15 },
+        "028001": { src: "spring", total: 30, split: 15 }, "028101": { src: "spring", total: 30, split: 15 }, "028301": { src: "spring", total: 30, split: 15 }, "028401": { src: "spring", total: 30, split: 15 },
+        "028501": { src: "spring", total: 30, split: 15 }, "028601": { src: "spring", total: 30, split: 15 }, "028602": { src: "spring", total: 30, split: 15 }, "028801": { src: "spring", total: 30, split: 15 },
+        "028901": { src: "spring", total: 30, split: 15 }, "029101": { src: "spring", total: 30, split: 15 }, "029201": { src: "spring", total: 30, split: 15 }, "029301": { src: "spring", total: 30, split: 15 },
+        "029451": { src: "spring", total: 30, split: 15 }, "029511": { src: "spring", total: 30, split: 15 }, "029521": { src: "spring", total: 30, split: 15 }, "029531": { src: "spring", total: 30, split: 15 },
+        "029601": { src: "spring", total: 30, split: 15 }, "029701": { src: "spring", total: 30, split: 15 }, "029901": { src: "spring", total: 30, split: 15 }, "030201": { src: "spring", total: 30, split: 15 },
+        "030401": { src: "spring", total: 30, split: 15 }, "030601": { src: "spring", total: 30, split: 15 }, "030901": { src: "spring", total: 30, split: 15 }, "031211": { src: "spring", total: 30, split: 15 },
+        "031231": { src: "spring", total: 30, split: 15 }, "031241": { src: "spring", total: 30, split: 15 }, "031261": { src: "spring", total: 30, split: 15 }, "031291": { src: "spring", total: 30, split: 15 },
+        "032501": { src: "spring", total: 30, split: 15 }, "033501": { src: "spring", total: 30, split: 15 }, "033701": { src: "spring", total: 30, split: 15 }, "033801": { src: "spring", total: 30, split: 15 },
+        "033901": { src: "spring", total: 30, split: 15 }, "035601": { src: "spring", total: 30, split: 15 }, "036301": { src: "spring", total: 30, split: 15 }, "036401": { src: "spring", total: 30, split: 15 },
+        "036501": { src: "spring", total: 30, split: 15 }, "036601": { src: "spring", total: 30, split: 15 }, "036801": { src: "spring", total: 30, split: 15 }, "038201": { src: "spring", total: 30, split: 15 },
+        "038401": { src: "spring", total: 30, split: 15 }, "039001": { src: "spring", total: 30, split: 15 }, "039101": { src: "spring", total: 30, split: 15 }, "039201": { src: "spring", total: 30, split: 15 },
+        "039301": { src: "spring", total: 30, split: 15 }, "039501": { src: "spring", total: 30, split: 15 }, "039551": { src: "spring", total: 30, split: 15 }, "040901": { src: "spring", total: 30, split: 15 },
+        "041801": { src: "spring", total: 30, split: 15 }, "042001": { src: "spring", total: 30, split: 15 }, "042101": { src: "spring", total: 30, split: 15 }, "042201": { src: "spring", total: 30, split: 15 },
+        "042301": { src: "spring", total: 30, split: 15 }, "042401": { src: "spring", total: 30, split: 15 }, "042501": { src: "spring", total: 30, split: 15 }, "043911": { src: "spring", total: 30, split: 15 },
+        "044201": { src: "spring", total: 30, split: 15 }, "044202": { src: "spring", total: 30, split: 15 }, "044301": { src: "spring", total: 30, split: 15 }, "044302": { src: "spring", total: 30, split: 15 },
+        "044401": { src: "spring", total: 30, split: 15 }, "044402": { src: "spring", total: 30, split: 15 }, "044501": { src: "spring", total: 30, split: 15 }, "044601": { src: "spring", total: 30, split: 15 },
+        "044701": { src: "spring", total: 30, split: 15 }, "044801": { src: "spring", total: 30, split: 15 }, "044811": { src: "spring", total: 30, split: 15 }, "045011": { src: "spring", total: 30, split: 15 },
+        "045041": { src: "spring", total: 30, split: 15 }, "045061": { src: "spring", total: 30, split: 15 }, "045101": { src: "spring", total: 30, split: 15 }, "045231": { src: "spring", total: 30, split: 15 },
+        "045261": { src: "spring", total: 30, split: 15 }, "045281": { src: "spring", total: 30, split: 15 }, "045311": { src: "spring", total: 30, split: 15 }, "045331": { src: "spring", total: 30, split: 15 },
+        "045351": { src: "spring", total: 30, split: 15 }, "045701": { src: "spring", total: 30, split: 15 }, "046101": { src: "spring", total: 30, split: 15 }, "046401": { src: "spring", total: 30, split: 15 },
+        "046501": { src: "spring", total: 30, split: 15 }, "047311": { src: "spring", total: 30, split: 15 }, "047411": { src: "spring", total: 30, split: 15 }, "047511": { src: "spring", total: 30, split: 15 },
+        "047611": { src: "spring", total: 30, split: 15 }, "047621": { src: "spring", total: 30, split: 15 }, "053101": { src: "spring", total: 30, split: 15 }, "053102": { src: "spring", total: 30, split: 15 },
+        "053201": { src: "spring", total: 30, split: 15 }, "053601": { src: "spring", total: 30, split: 15 }, "053801": { src: "spring", total: 30, split: 15 }, "053901": { src: "spring", total: 30, split: 15 },
+        "054501": { src: "spring", total: 30, split: 15 }, "054601": { src: "spring", total: 30, split: 15 }, "055201": { src: "spring", total: 30, split: 15 }, "055901": { src: "spring", total: 30, split: 15 },
+        "056001": { src: "spring", total: 30, split: 15 }, "056301": { src: "spring", total: 30, split: 15 }, "056302": { src: "spring", total: 30, split: 15 }, "056401": { src: "spring", total: 30, split: 15 },
+        "056402": { src: "spring", total: 30, split: 15 }, "060311": { src: "spring", total: 30, split: 15 }, "060321": { src: "spring", total: 30, split: 15 }, "060901": { src: "spring", total: 30, split: 15 },
+        "061101": { src: "spring", total: 30, split: 15 }, "061301": { src: "spring", total: 30, split: 15 }, "061401": { src: "spring", total: 30, split: 15 }, "061501": { src: "spring", total: 30, split: 15 },
+        "061511": { src: "spring", total: 30, split: 15 }, "061801": { src: "spring", total: 30, split: 15 }, "062301": { src: "spring", total: 30, split: 15 }, "062311": { src: "spring", total: 30, split: 15 },
+        "062811": { src: "spring", total: 30, split: 15 }, "062812": { src: "spring", total: 30, split: 15 }, "063001": { src: "spring", total: 30, split: 15 }, "063101": { src: "spring", total: 30, split: 15 },
+        "063201": { src: "spring", total: 30, split: 15 }, "063481": { src: "spring", total: 30, split: 15 }, "063711": { src: "spring", total: 30, split: 15 }, "064101": { src: "spring", total: 30, split: 15 },
+        "064102": { src: "spring", total: 30, split: 15 }, "064201": { src: "spring", total: 30, split: 15 }, "064301": { src: "spring", total: 30, split: 15 }, "064302": { src: "spring", total: 30, split: 15 },
+        "064401": { src: "spring", total: 30, split: 15 }, "064402": { src: "spring", total: 30, split: 15 }, "065001": { src: "spring", total: 30, split: 15 }, "065002": { src: "spring", total: 30, split: 15 },
+        "065101": { src: "spring", total: 30, split: 15 }, "065102": { src: "spring", total: 30, split: 15 }, "065103": { src: "spring", total: 30, split: 15 }, "065701": { src: "spring", total: 30, split: 15 },
+        "065702": { src: "spring", total: 30, split: 15 }, "065901": { src: "spring", total: 30, split: 15 }, "065902": { src: "spring", total: 30, split: 15 }, "066451": { src: "spring", total: 30, split: 15 },
+        "066452": { src: "spring", total: 30, split: 15 }, "066601": { src: "spring", total: 30, split: 15 }, "066602": { src: "spring", total: 30, split: 15 }, "066701": { src: "spring", total: 30, split: 15 },
+        "066811": { src: "spring", total: 30, split: 15 }, "067041": { src: "spring", total: 30, split: 15 }, "067281": { src: "spring", total: 30, split: 15 }, "067641": { src: "spring", total: 30, split: 15 },
+        "067651": { src: "spring", total: 30, split: 15 }, "067671": { src: "spring", total: 30, split: 15 }, "067681": { src: "spring", total: 30, split: 15 }, "068041": { src: "spring", total: 30, split: 15 },
+        "068051": { src: "spring", total: 30, split: 15 }, "068071": { src: "spring", total: 30, split: 15 }, "068081": { src: "spring", total: 30, split: 15 }, "068621": { src: "spring", total: 30, split: 15 },
+        "069001": { src: "spring", total: 30, split: 15 }, "069701": { src: "spring", total: 30, split: 15 }, "069901": { src: "spring", total: 30, split: 15 }, "070301": { src: "spring", total: 30, split: 15 },
+        "070501": { src: "spring", total: 30, split: 15 }, "076001": { src: "spring", total: 30, split: 15 }, "076201": { src: "spring", total: 30, split: 15 }, "076301": { src: "spring", total: 30, split: 15 },
+        "076401": { src: "spring", total: 30, split: 15 }, "076621": { src: "spring", total: 30, split: 15 }, "076631": { src: "spring", total: 30, split: 15 }, "098801": { src: "spring", total: 30, split: 15 },
+        "100251": { src: "spring", total: 30, split: 15 }, "100252": { src: "spring", total: 30, split: 15 }, "100261": { src: "spring", total: 30, split: 15 }, "100262": { src: "spring", total: 30, split: 15 },
+        "100271": { src: "spring", total: 30, split: 15 }, "100272": { src: "spring", total: 30, split: 15 }, "101401": { src: "spring", total: 30, split: 15 }, "101411": { src: "spring", total: 30, split: 15 },
+        "101421": { src: "spring", total: 30, split: 15 }, "101431": { src: "spring", total: 30, split: 15 }, "101441": { src: "spring", total: 30, split: 15 }, "101451": { src: "spring", total: 30, split: 15 },
+        "101461": { src: "spring", total: 30, split: 15 }, "101501": { src: "spring", total: 30, split: 15 }, "101701": { src: "spring", total: 30, split: 15 }, "102101": { src: "spring", total: 30, split: 15 },
+        "102501": { src: "spring", total: 30, split: 15 }, "103001": { src: "spring", total: 30, split: 15 }, "103101": { src: "spring", total: 30, split: 15 }, "103201": { src: "spring", total: 30, split: 15 },
+        "103301": { src: "spring", total: 30, split: 15 }, "103401": { src: "spring", total: 30, split: 15 }, "103601": { src: "spring", total: 30, split: 15 }, "103701": { src: "spring", total: 30, split: 15 },
+        "104101": { src: "spring", total: 30, split: 15 }, "104301": { src: "spring", total: 30, split: 15 }, "104401": { src: "spring", total: 30, split: 15 }, "104601": { src: "spring", total: 30, split: 15 },
+        "105201": { src: "spring", total: 30, split: 15 }, "105251": { src: "spring", total: 30, split: 15 }, "105271": { src: "spring", total: 30, split: 15 }, "105311": { src: "spring", total: 30, split: 15 },
+        "105321": { src: "spring", total: 30, split: 15 }, "105331": { src: "spring", total: 30, split: 15 }, "105341": { src: "spring", total: 30, split: 15 }, "105401": { src: "spring", total: 30, split: 15 },
+        "105501": { src: "spring", total: 30, split: 15 }, "105701": { src: "spring", total: 30, split: 15 }, "105801": { src: "spring", total: 30, split: 15 }, "106701": { src: "spring", total: 30, split: 15 },
+        "107101": { src: "spring", total: 30, split: 15 }, "107501": { src: "spring", total: 30, split: 15 }, "107601": { src: "spring", total: 30, split: 15 }, "107701": { src: "spring", total: 30, split: 15 },
+        "107901": { src: "spring", total: 30, split: 15 }, "108001": { src: "spring", total: 30, split: 15 }, "108301": { src: "spring", total: 30, split: 15 }, "108401": { src: "spring", total: 30, split: 15 },
+        "108501": { src: "spring", total: 30, split: 15 }, "108601": { src: "spring", total: 30, split: 15 }, "108701": { src: "spring", total: 30, split: 15 }, "109001": { src: "spring", total: 30, split: 15 },
+        "109101": { src: "spring", total: 30, split: 15 }, "109201": { src: "spring", total: 30, split: 15 }, "109211": { src: "spring", total: 30, split: 15 }, "109251": { src: "spring", total: 30, split: 15 },
+        "109271": { src: "spring", total: 30, split: 15 }, "109421": { src: "spring", total: 30, split: 15 }, "109422": { src: "spring", total: 30, split: 15 }, "109431": { src: "spring", total: 30, split: 15 },
+        "109432": { src: "spring", total: 30, split: 15 }, "109441": { src: "spring", total: 30, split: 15 }, "109442": { src: "spring", total: 30, split: 15 }, "109451": { src: "spring", total: 30, split: 15 },
+        "109452": { src: "spring", total: 30, split: 15 }, "109461": { src: "spring", total: 30, split: 15 }, "109462": { src: "spring", total: 30, split: 15 }, "109471": { src: "spring", total: 30, split: 15 },
+        "109472": { src: "spring", total: 30, split: 15 }, "109481": { src: "spring", total: 30, split: 15 }, "109482": { src: "spring", total: 30, split: 15 }, "109601": { src: "spring", total: 30, split: 15 },
+        "109602": { src: "spring", total: 30, split: 15 }, "110431": { src: "spring", total: 30, split: 15 }, "110432": { src: "spring", total: 30, split: 15 }, "110601": { src: "spring", total: 30, split: 15 },
+        "110602": { src: "spring", total: 30, split: 15 }, "110801": { src: "spring", total: 30, split: 15 }, "110802": { src: "spring", total: 30, split: 15 }, "111001": { src: "spring", total: 30, split: 15 },
+        "111002": { src: "spring", total: 30, split: 15 }, "111101": { src: "spring", total: 30, split: 15 }, "111102": { src: "spring", total: 30, split: 15 }, "111601": { src: "spring", total: 30, split: 15 },
+        "111602": { src: "spring", total: 30, split: 15 }, "111801": { src: "spring", total: 30, split: 15 }, "111802": { src: "spring", total: 30, split: 15 }, "111901": { src: "spring", total: 30, split: 15 },
+        "111902": { src: "spring", total: 30, split: 15 }, "112401": { src: "spring", total: 30, split: 15 }, "112402": { src: "spring", total: 30, split: 15 }, "112601": { src: "spring", total: 30, split: 15 },
+        "112602": { src: "spring", total: 30, split: 15 }, "112701": { src: "spring", total: 30, split: 15 }, "112702": { src: "spring", total: 30, split: 15 }, "113001": { src: "spring", total: 30, split: 15 },
+        "113002": { src: "spring", total: 30, split: 15 }, "113301": { src: "spring", total: 30, split: 15 }, "113302": { src: "spring", total: 30, split: 15 }, "114701": { src: "spring", total: 30, split: 15 },
+        "114801": { src: "spring", total: 30, split: 15 }, "114901": { src: "spring", total: 30, split: 15 }, "115001": { src: "spring", total: 30, split: 15 }, "115101": { src: "spring", total: 30, split: 15 },
+        "115301": { src: "spring", total: 30, split: 15 }, "115401": { src: "spring", total: 30, split: 15 }, "115601": { src: "spring", total: 30, split: 15 }, "115801": { src: "spring", total: 30, split: 15 },
+        "115901": { src: "spring", total: 30, split: 15 }, "116201": { src: "spring", total: 30, split: 15 }, "116301": { src: "spring", total: 30, split: 15 }, "116401": { src: "spring", total: 30, split: 15 },
+        "116501": { src: "spring", total: 30, split: 15 }, "116701": { src: "spring", total: 30, split: 15 }, "116801": { src: "spring", total: 30, split: 15 }, "117001": { src: "spring", total: 30, split: 15 },
+        "117101": { src: "spring", total: 30, split: 15 }, "117301": { src: "spring", total: 30, split: 15 }, "117401": { src: "spring", total: 30, split: 15 }, "117501": { src: "spring", total: 30, split: 15 },
+        "117601": { src: "spring", total: 30, split: 15 }, "117701": { src: "spring", total: 30, split: 15 }, "117801": { src: "spring", total: 30, split: 15 }, "117901": { src: "spring", total: 30, split: 15 },
+        "118001": { src: "spring", total: 30, split: 15 }, "118251": { src: "spring", total: 30, split: 15 }, "118401": { src: "spring", total: 30, split: 15 }, "118701": { src: "spring", total: 30, split: 15 },
+        "118801": { src: "spring", total: 30, split: 15 }, "119001": { src: "spring", total: 30, split: 15 }, "119101": { src: "spring", total: 30, split: 15 }, "119111": { src: "spring", total: 30, split: 15 },
+        "119201": { src: "spring", total: 30, split: 15 }, "119401": { src: "spring", total: 30, split: 15 }, "119501": { src: "spring", total: 30, split: 15 }, "119611": { src: "spring", total: 30, split: 15 },
+        "119701": { src: "spring", total: 30, split: 15 }, "119702": { src: "spring", total: 30, split: 15 }, "120001": { src: "spring", total: 30, split: 15 }, "120101": { src: "spring", total: 30, split: 15 },
+        "120191": { src: "spring", total: 30, split: 15 }, "120301": { src: "spring", total: 30, split: 15 }, "120901": { src: "spring", total: 30, split: 15 }, "121411": { src: "spring", total: 30, split: 15 },
+        "121511": { src: "spring", total: 30, split: 15 }, "121521": { src: "spring", total: 30, split: 15 }, "121701": { src: "spring", total: 30, split: 15 }, "121801": { src: "spring", total: 30, split: 15 },
+        "122001": { src: "spring", total: 30, split: 15 }, "122401": { src: "spring", total: 30, split: 15 }, "123501": { src: "spring", total: 30, split: 15 }, "123502": { src: "spring", total: 30, split: 15 },
+        "124701": { src: "spring", total: 30, split: 15 }, "124702": { src: "spring", total: 30, split: 15 }, "125741": { src: "spring", total: 30, split: 15 }, "125742": { src: "spring", total: 30, split: 15 },
+        "125761": { src: "spring", total: 30, split: 15 }, "125762": { src: "spring", total: 30, split: 15 }, "125811": { src: "spring", total: 30, split: 15 }, "125812": { src: "spring", total: 30, split: 15 },
+        "125901": { src: "spring", total: 30, split: 15 }, "126301": { src: "spring", total: 30, split: 15 }, "126501": { src: "spring", total: 30, split: 15 }, "126701": { src: "spring", total: 30, split: 15 },
+        "126801": { src: "spring", total: 30, split: 15 }, "126901": { src: "spring", total: 30, split: 15 }, "127001": { src: "spring", total: 30, split: 15 }, "127002": { src: "spring", total: 30, split: 15 },
+        "127101": { src: "spring", total: 30, split: 15 }, "127201": { src: "spring", total: 30, split: 15 }, "127401": { src: "spring", total: 30, split: 15 }, "127501": { src: "spring", total: 30, split: 15 },
+        "127502": { src: "spring", total: 30, split: 15 }, "127801": { src: "spring", total: 30, split: 15 }, "127802": { src: "spring", total: 30, split: 15 }, "127803": { src: "spring", total: 30, split: 15 },
+        "127901": { src: "spring", total: 30, split: 15 }, "128001": { src: "spring", total: 30, split: 15 }, "128101": { src: "spring", total: 30, split: 15 }, "128201": { src: "spring", total: 30, split: 15 },
+        "128202": { src: "spring", total: 30, split: 15 }, "129701": { src: "spring", total: 30, split: 15 }, "129901": { src: "spring", total: 30, split: 15 }, "130001": { src: "spring", total: 30, split: 15 },
+        "130301": { src: "spring", total: 30, split: 15 }, "131001": { src: "spring", total: 30, split: 15 }, "131631": { src: "spring", total: 30, split: 15 }, "132101": { src: "spring", total: 30, split: 15 },
+        "132102": { src: "spring", total: 30, split: 15 }, "133101": { src: "spring", total: 30, split: 15 }, "133102": { src: "spring", total: 30, split: 15 }, "133601": { src: "spring", total: 30, split: 15 },
+        "133801": { src: "spring", total: 30, split: 15 }, "133901": { src: "spring", total: 30, split: 15 }, "133902": { src: "spring", total: 30, split: 15 }, "134001": { src: "spring", total: 30, split: 15 },
+        "134411": { src: "spring", total: 30, split: 15 }, "136301": { src: "spring", total: 30, split: 15 }, "136401": { src: "spring", total: 30, split: 15 }, "138701": { src: "spring", total: 30, split: 15 },
+        "139301": { src: "spring", total: 30, split: 15 }, "139302": { src: "spring", total: 30, split: 15 }, "139501": { src: "spring", total: 30, split: 15 }, "139502": { src: "spring", total: 30, split: 15 },
+        "139601": { src: "spring", total: 30, split: 15 }, "139602": { src: "spring", total: 30, split: 15 }, "139701": { src: "spring", total: 30, split: 15 }, "139901": { src: "spring", total: 30, split: 15 },
+        "140001": { src: "spring", total: 30, split: 15 }, "140051": { src: "spring", total: 30, split: 15 }, "140101": { src: "spring", total: 30, split: 15 }, "140801": { src: "spring", total: 30, split: 15 },
+        "140821": { src: "spring", total: 30, split: 15 }, "141201": { src: "spring", total: 30, split: 15 }, "141202": { src: "spring", total: 30, split: 15 }, "141401": { src: "spring", total: 30, split: 15 },
+        "141601": { src: "spring", total: 30, split: 15 }, "141701": { src: "spring", total: 30, split: 15 }, "141702": { src: "spring", total: 30, split: 15 }, "141801": { src: "spring", total: 30, split: 15 },
+        "142101": { src: "spring", total: 30, split: 15 }, "142201": { src: "spring", total: 30, split: 15 }, "142301": { src: "spring", total: 30, split: 15 }, "142401": { src: "spring", total: 30, split: 15 },
+        "142601": { src: "spring", total: 30, split: 15 }, "142701": { src: "spring", total: 30, split: 15 }, "142801": { src: "spring", total: 30, split: 15 }, "143201": { src: "spring", total: 30, split: 15 },
+        "143231": { src: "spring", total: 30, split: 15 }, "143241": { src: "spring", total: 30, split: 15 }, "143301": { src: "spring", total: 30, split: 15 }, "143321": { src: "spring", total: 30, split: 15 },
+        "143501": { src: "spring", total: 30, split: 15 }, "143601": { src: "spring", total: 30, split: 15 }, "143602": { src: "spring", total: 30, split: 15 }, "143701": { src: "spring", total: 30, split: 15 },
+        "143801": { src: "spring", total: 30, split: 15 }, "143802": { src: "spring", total: 30, split: 15 }, "145001": { src: "spring", total: 30, split: 15 }, "145401": { src: "spring", total: 30, split: 15 },
+        "146001": { src: "spring", total: 30, split: 15 }, "146201": { src: "spring", total: 30, split: 15 }, "146301": { src: "spring", total: 30, split: 15 }, "146501": { src: "spring", total: 30, split: 15 },
+        "146701": { src: "spring", total: 30, split: 15 }, "146801": { src: "spring", total: 30, split: 15 }, "146821": { src: "spring", total: 30, split: 15 }, "146831": { src: "spring", total: 30, split: 15 },
+        "146851": { src: "spring", total: 30, split: 15 }, "146861": { src: "spring", total: 30, split: 15 }, "146871": { src: "spring", total: 30, split: 15 }, "146881": { src: "spring", total: 30, split: 15 },
+        "146901": { src: "spring", total: 30, split: 15 }, "147001": { src: "spring", total: 30, split: 15 }, "147101": { src: "spring", total: 30, split: 15 }, "147141": { src: "spring", total: 30, split: 15 },
+        "147151": { src: "spring", total: 30, split: 15 }, "147161": { src: "spring", total: 30, split: 15 }, "147181": { src: "spring", total: 30, split: 15 }, "147201": { src: "spring", total: 30, split: 15 },
+        "147401": { src: "spring", total: 30, split: 15 }, "147701": { src: "spring", total: 30, split: 15 }, "148301": { src: "spring", total: 30, split: 15 }, "148501": { src: "spring", total: 30, split: 15 },
+        "148601": { src: "spring", total: 30, split: 15 }, "148801": { src: "spring", total: 30, split: 15 }, "148901": { src: "spring", total: 30, split: 15 }, "149101": { src: "spring", total: 30, split: 15 },
+        "149201": { src: "spring", total: 30, split: 15 }, "149301": { src: "spring", total: 30, split: 15 }, "149901": { src: "spring", total: 30, split: 15 }, "149921": { src: "spring", total: 30, split: 15 },
+        "149931": { src: "spring", total: 30, split: 15 }, "149941": { src: "spring", total: 30, split: 15 }, "149951": { src: "spring", total: 30, split: 15 }, "149961": { src: "spring", total: 30, split: 15 },
+        "149971": { src: "spring", total: 30, split: 15 }, "149981": { src: "spring", total: 30, split: 15 }, "150041": { src: "spring", total: 30, split: 15 }, "150301": { src: "spring", total: 30, split: 15 },
+        "150801": { src: "spring", total: 30, split: 15 }, "151001": { src: "spring", total: 30, split: 15 }, "151201": { src: "spring", total: 30, split: 15 }, "151401": { src: "spring", total: 30, split: 15 },
+        "151601": { src: "spring", total: 30, split: 15 }, "151801": { src: "spring", total: 30, split: 15 }, "151901": { src: "spring", total: 30, split: 15 }, "152201": { src: "spring", total: 30, split: 15 },
+        "152301": { src: "spring", total: 30, split: 15 }, "152411": { src: "spring", total: 30, split: 15 }, "152421": { src: "spring", total: 30, split: 15 }, "152441": { src: "spring", total: 30, split: 15 },
+        "152451": { src: "spring", total: 30, split: 15 }, "152461": { src: "spring", total: 30, split: 15 }, "152481": { src: "spring", total: 30, split: 15 }, "152551": { src: "spring", total: 30, split: 15 },
+        "152561": { src: "spring", total: 30, split: 15 }, "152601": { src: "spring", total: 30, split: 15 }, "152611": { src: "spring", total: 30, split: 15 }, "152621": { src: "spring", total: 30, split: 15 },
+        "156801": { src: "spring", total: 30, split: 15 }, "156901": { src: "spring", total: 30, split: 15 }, "156951": { src: "spring", total: 30, split: 15 }, "159651": { src: "spring", total: 30, split: 15 },
+        "160301": { src: "spring", total: 30, split: 15 }, "160401": { src: "spring", total: 30, split: 15 }, "160501": { src: "spring", total: 30, split: 15 }, "160601": { src: "spring", total: 30, split: 15 },
+        "162351": { src: "spring", total: 30, split: 15 }, "162352": { src: "spring", total: 30, split: 15 }, "162353": { src: "spring", total: 30, split: 15 }, "323001": { src: "spring", total: 30, split: 15 },
+        "323101": { src: "spring", total: 30, split: 15 }, "323201": { src: "spring", total: 30, split: 15 }, "323301": { src: "spring", total: 30, split: 15 }, "323501": { src: "spring", total: 30, split: 15 },
+        "323601": { src: "spring", total: 30, split: 15 }, "323901": { src: "spring", total: 30, split: 15 }, "324001": { src: "spring", total: 30, split: 15 }, "324002": { src: "spring", total: 30, split: 15 },
+        "324101": { src: "spring", total: 30, split: 15 }, "324102": { src: "spring", total: 30, split: 15 }, "324201": { src: "spring", total: 30, split: 15 }, "324202": { src: "spring", total: 30, split: 15 },
+        "324301": { src: "spring", total: 30, split: 15 }, "324302": { src: "spring", total: 30, split: 15 }, "324401": { src: "spring", total: 30, split: 15 }, "324402": { src: "spring", total: 30, split: 15 },
+        "324501": { src: "spring", total: 30, split: 15 }, "324601": { src: "spring", total: 30, split: 15 }, "324701": { src: "spring", total: 30, split: 15 }, "324801": { src: "spring", total: 30, split: 15 },
+        "324901": { src: "spring", total: 30, split: 15 }, "325101": { src: "spring", total: 30, split: 15 }, "325201": { src: "spring", total: 30, split: 15 }, "325202": { src: "spring", total: 30, split: 15 },
+        "325301": { src: "spring", total: 30, split: 15 }, "325401": { src: "spring", total: 30, split: 15 }, "325501": { src: "spring", total: 30, split: 15 }, "325601": { src: "spring", total: 30, split: 15 },
+        "325711": { src: "spring", total: 30, split: 15 }, "325901": { src: "spring", total: 30, split: 15 }, "326001": { src: "spring", total: 30, split: 15 }, "326002": { src: "spring", total: 30, split: 15 },
+        "326301": { src: "spring", total: 30, split: 15 }, "326411": { src: "spring", total: 30, split: 15 }, "326501": { src: "spring", total: 30, split: 15 }, "326502": { src: "spring", total: 30, split: 15 },
+        "326801": { src: "spring", total: 30, split: 15 }, "326802": { src: "spring", total: 30, split: 15 }, "326911": { src: "spring", total: 30, split: 15 }, "327001": { src: "spring", total: 30, split: 15 },
+        "327051": { src: "spring", total: 30, split: 15 }, "327071": { src: "spring", total: 30, split: 15 }, "327701": { src: "spring", total: 30, split: 15 }, "327702": { src: "spring", total: 30, split: 15 },
+        "327801": { src: "spring", total: 30, split: 15 }, "327802": { src: "spring", total: 30, split: 15 }, "500201": { src: "spring", total: 30, split: 15 }, "500301": { src: "spring", total: 30, split: 15 },
+        "500401": { src: "spring", total: 30, split: 15 }, "500501": { src: "spring", total: 30, split: 15 }, "500601": { src: "spring", total: 30, split: 15 }, "500701": { src: "spring", total: 30, split: 15 },
+        "500801": { src: "spring", total: 30, split: 15 }, "500901": { src: "spring", total: 30, split: 15 }, "501001": { src: "spring", total: 30, split: 15 }, "501101": { src: "spring", total: 30, split: 15 },
+        "501201": { src: "spring", total: 30, split: 15 }, "501301": { src: "spring", total: 30, split: 15 }, "501401": { src: "spring", total: 30, split: 15 }, "501501": { src: "spring", total: 30, split: 15 },
+        "501601": { src: "spring", total: 30, split: 15 }, "501701": { src: "spring", total: 30, split: 15 }, "501801": { src: "spring", total: 30, split: 15 }, "501901": { src: "spring", total: 30, split: 15 },
+        "502001": { src: "spring", total: 30, split: 15 }, "502101": { src: "spring", total: 30, split: 15 }, "502201": { src: "spring", total: 30, split: 15 }, "502301": { src: "spring", total: 30, split: 15 },
+        "502401": { src: "spring", total: 30, split: 15 }, "502501": { src: "spring", total: 30, split: 15 }, "502601": { src: "spring", total: 30, split: 15 }, "502701": { src: "spring", total: 30, split: 15 },
+        "502801": { src: "spring", total: 30, split: 15 }, "502901": { src: "spring", total: 30, split: 15 }, "503001": { src: "spring", total: 30, split: 15 }, "507101": { src: "spring", total: 30, split: 15 },
+        "509101": { src: "spring", total: 30, split: 15 }, "509201": { src: "spring", total: 30, split: 15 }, "544101": { src: "spring", total: 30, split: 15 }, "544151": { src: "spring", total: 30, split: 15 },
+        "544201": { src: "spring", total: 30, split: 15 }, "544251": { src: "spring", total: 30, split: 15 }, "544301": { src: "spring", total: 30, split: 15 }, "559101": { src: "spring", total: 30, split: 15 },
+        "559151": { src: "spring", total: 30, split: 15 }, "566001": { src: "spring", total: 30, split: 15 }, "566051": { src: "spring", total: 30, split: 15 }, "566101": { src: "spring", total: 30, split: 15 },
+        "566151": { src: "spring", total: 30, split: 15 }, "566201": { src: "spring", total: 30, split: 15 }, "566301": { src: "spring", total: 30, split: 15 }, "566351": { src: "spring", total: 30, split: 15 },
+        "567601": { src: "spring", total: 30, split: 15 }, "568101": { src: "spring", total: 30, split: 15 }, "568102": { src: "spring", total: 30, split: 15 }, "568151": { src: "spring", total: 30, split: 15 },
+        "568152": { src: "spring", total: 30, split: 15 }, "568201": { src: "spring", total: 30, split: 15 }, "568202": { src: "spring", total: 30, split: 15 }, "568251": { src: "spring", total: 30, split: 15 },
+        "568252": { src: "spring", total: 30, split: 15 }, "568301": { src: "spring", total: 30, split: 15 }, "568302": { src: "spring", total: 30, split: 15 }, "568351": { src: "spring", total: 30, split: 15 },
+        "568401": { src: "spring", total: 30, split: 15 }, "568451": { src: "spring", total: 30, split: 15 }, "568501": { src: "spring", total: 30, split: 15 }, "568551": { src: "spring", total: 30, split: 15 },
+        "568601": { src: "spring", total: 30, split: 15 }, "568701": { src: "spring", total: 30, split: 15 }, "568702": { src: "spring", total: 30, split: 15 }, "568751": { src: "spring", total: 30, split: 15 },
+        "568752": { src: "spring", total: 30, split: 15 }, "568801": { src: "spring", total: 30, split: 15 }, "568802": { src: "spring", total: 30, split: 15 }, "568851": { src: "spring", total: 30, split: 15 },
+        "568852": { src: "spring", total: 30, split: 15 }, "568901": { src: "spring", total: 30, split: 15 }, "568902": { src: "spring", total: 30, split: 15 }, "568951": { src: "spring", total: 30, split: 15 },
+        "568952": { src: "spring", total: 30, split: 15 }, "569001": { src: "spring", total: 30, split: 15 }, "569051": { src: "spring", total: 30, split: 15 }, "569151": { src: "spring", total: 30, split: 15 },
+        "569251": { src: "spring", total: 30, split: 15 }, "569301": { src: "spring", total: 30, split: 15 }, "569451": { src: "spring", total: 30, split: 15 }, "569501": { src: "spring", total: 30, split: 15 },
+        "569502": { src: "spring", total: 30, split: 15 }, "569551": { src: "spring", total: 30, split: 15 }, "569601": { src: "spring", total: 30, split: 15 }, "569651": { src: "spring", total: 30, split: 15 },
+        "571101": { src: "spring", total: 30, split: 15 }, "571151": { src: "spring", total: 30, split: 15 }, "571401": { src: "spring", total: 30, split: 15 }, "571451": { src: "spring", total: 30, split: 15 },
+        "571501": { src: "spring", total: 30, split: 15 }, "571651": { src: "spring", total: 30, split: 15 }, "571701": { src: "spring", total: 30, split: 15 }, "572101": { src: "spring", total: 30, split: 15 },
+        "573601": { src: "spring", total: 30, split: 15 }, "578901": { src: "spring", total: 30, split: 15 }, "578951": { src: "spring", total: 30, split: 15 }, "579001": { src: "spring", total: 30, split: 15 },
+        "579051": { src: "spring", total: 30, split: 15 }, "579101": { src: "spring", total: 30, split: 15 }, "579151": { src: "spring", total: 30, split: 15 }, "579201": { src: "spring", total: 30, split: 15 },
+        "579251": { src: "spring", total: 30, split: 15 }, "579301": { src: "spring", total: 30, split: 15 }, "579351": { src: "spring", total: 30, split: 15 }, "800301": { src: "spring", total: 30, split: 15 },
+        "800401": { src: "spring", total: 30, split: 15 }, "801001": { src: "spring", total: 30, split: 15 }, "801101": { src: "spring", total: 30, split: 15 }, "802101": { src: "spring", total: 30, split: 15 },
+        "802201": { src: "spring", total: 30, split: 15 }, "802801": { src: "spring", total: 30, split: 15 }, "803701": { src: "spring", total: 30, split: 15 }, "803801": { src: "spring", total: 30, split: 15 },
+        "803901": { src: "spring", total: 30, split: 15 }, "804001": { src: "spring", total: 30, split: 15 }, "804041": { src: "spring", total: 30, split: 15 }, "804301": { src: "spring", total: 30, split: 15 },
+        "804401": { src: "spring", total: 30, split: 15 }, "806401": { src: "spring", total: 30, split: 15 }, "806701": { src: "spring", total: 30, split: 15 }, "806801": { src: "spring", total: 30, split: 15 },
+        "807401": { src: "spring", total: 30, split: 15 }, "807402": { src: "spring", total: 30, split: 15 }, "807601": { src: "spring", total: 30, split: 15 }, "807602": { src: "spring", total: 30, split: 15 },
+        "808641": { src: "spring", total: 30, split: 15 }, "808642": { src: "spring", total: 30, split: 15 }, "809211": { src: "spring", total: 30, split: 15 }, "809212": { src: "spring", total: 30, split: 15 },
+        "809501": { src: "spring", total: 30, split: 15 }, "809601": { src: "spring", total: 30, split: 15 }, "809801": { src: "spring", total: 30, split: 15 }, "809901": { src: "spring", total: 30, split: 15 },
+        "810401": { src: "spring", total: 30, split: 15 }, "810501": { src: "spring", total: 30, split: 15 }, "810701": { src: "spring", total: 30, split: 15 }, "810801": { src: "spring", total: 30, split: 15 },
+        "811001": { src: "spring", total: 30, split: 15 }, "811101": { src: "spring", total: 30, split: 15 }, "811601": { src: "spring", total: 30, split: 15 }, "811701": { src: "spring", total: 30, split: 15 },
+        "811901": { src: "spring", total: 30, split: 15 }, "812001": { src: "spring", total: 30, split: 15 }, "812201": { src: "spring", total: 30, split: 15 }, "812301": { src: "spring", total: 30, split: 15 },
+        "812721": { src: "spring", total: 30, split: 15 }, "812731": { src: "spring", total: 30, split: 15 }, "813321": { src: "spring", total: 30, split: 15 }, "813331": { src: "spring", total: 30, split: 15 },
+        "813401": { src: "spring", total: 30, split: 15 }, "813402": { src: "spring", total: 30, split: 15 }, "813501": { src: "spring", total: 30, split: 15 }, "813502": { src: "spring", total: 30, split: 15 },
+        "813701": { src: "spring", total: 30, split: 15 }, "813702": { src: "spring", total: 30, split: 15 }, "813801": { src: "spring", total: 30, split: 15 }, "813802": { src: "spring", total: 30, split: 15 },
+        "813901": { src: "spring", total: 30, split: 15 }, "813902": { src: "spring", total: 30, split: 15 }, "814101": { src: "spring", total: 30, split: 15 }, "814102": { src: "spring", total: 30, split: 15 },
+        "814201": { src: "spring", total: 30, split: 15 }, "814202": { src: "spring", total: 30, split: 15 }, "814251": { src: "spring", total: 30, split: 15 }, "814252": { src: "spring", total: 30, split: 15 },
+        "814501": { src: "spring", total: 30, split: 15 }, "814502": { src: "spring", total: 30, split: 15 }, "814701": { src: "spring", total: 30, split: 15 }, "814702": { src: "spring", total: 30, split: 15 },
+        "815111": { src: "spring", total: 30, split: 15 }, "815311": { src: "spring", total: 30, split: 15 }, "815411": { src: "spring", total: 30, split: 15 }, "815451": { src: "spring", total: 30, split: 15 },
+        "815611": { src: "spring", total: 30, split: 15 }, "815911": { src: "spring", total: 30, split: 15 }, "816011": { src: "spring", total: 30, split: 15 }, "816111": { src: "spring", total: 30, split: 15 },
+        "816511": { src: "spring", total: 30, split: 15 }, "817111": { src: "spring", total: 30, split: 15 }, "817311": { src: "spring", total: 30, split: 15 }, "817312": { src: "spring", total: 30, split: 15 },
+        "817711": { src: "spring", total: 30, split: 15 }, "817712": { src: "spring", total: 30, split: 15 }, "818001": { src: "spring", total: 30, split: 15 }, "818101": { src: "spring", total: 30, split: 15 },
+        "818201": { src: "spring", total: 30, split: 15 }, "818301": { src: "spring", total: 30, split: 15 }, "818401": { src: "spring", total: 30, split: 15 }, "818601": { src: "spring", total: 30, split: 15 },
+        "818701": { src: "spring", total: 30, split: 15 }, "819001": { src: "spring", total: 30, split: 15 }, "819101": { src: "spring", total: 30, split: 15 }, "819201": { src: "spring", total: 30, split: 15 },
+        "819301": { src: "spring", total: 30, split: 15 }, "819801": { src: "spring", total: 30, split: 15 }, "820201": { src: "spring", total: 30, split: 15 }, "820301": { src: "spring", total: 30, split: 15 },
+        "820601": { src: "spring", total: 30, split: 15 }, "820701": { src: "spring", total: 30, split: 15 }, "820801": { src: "spring", total: 30, split: 15 }, "820901": { src: "spring", total: 30, split: 15 },
+        "821401": { src: "spring", total: 30, split: 15 }, "821402": { src: "spring", total: 30, split: 15 }, "821501": { src: "spring", total: 30, split: 15 }, "821801": { src: "spring", total: 30, split: 15 },
+        "821851": { src: "spring", total: 30, split: 15 }, "821921": { src: "spring", total: 30, split: 15 }, "821922": { src: "spring", total: 30, split: 15 }, "821951": { src: "spring", total: 30, split: 15 },
+        "821952": { src: "spring", total: 30, split: 15 }, "822001": { src: "spring", total: 30, split: 15 }, "822002": { src: "spring", total: 30, split: 15 }, "822111": { src: "spring", total: 30, split: 15 },
+        "822112": { src: "spring", total: 30, split: 15 }, "822201": { src: "spring", total: 30, split: 15 }, "822601": { src: "spring", total: 30, split: 15 }, "822701": { src: "spring", total: 30, split: 15 },
+        "822702": { src: "spring", total: 30, split: 15 }, "822801": { src: "spring", total: 30, split: 15 }, "822802": { src: "spring", total: 30, split: 15 }, "822901": { src: "spring", total: 30, split: 15 },
+        "822902": { src: "spring", total: 30, split: 15 }, "823351": { src: "spring", total: 30, split: 15 }, "823391": { src: "spring", total: 30, split: 15 }, "823411": { src: "spring", total: 30, split: 15 },
+        "823461": { src: "spring", total: 30, split: 15 }, "823801": { src: "spring", total: 30, split: 15 }, "823951": { src: "spring", total: 30, split: 15 }, "824271": { src: "spring", total: 30, split: 15 },
+        "824321": { src: "spring", total: 30, split: 15 }, "824601": { src: "spring", total: 30, split: 15 }, "824621": { src: "spring", total: 30, split: 15 }, "824651": { src: "spring", total: 30, split: 15 },
+        "824671": { src: "spring", total: 30, split: 15 }, "824701": { src: "spring", total: 30, split: 15 }, "824721": { src: "spring", total: 30, split: 15 }, "824801": { src: "spring", total: 30, split: 15 },
+        "824861": { src: "spring", total: 30, split: 15 }, "825201": { src: "spring", total: 30, split: 15 }, "825202": { src: "spring", total: 30, split: 15 }, "825331": { src: "spring", total: 30, split: 15 },
+        "825332": { src: "spring", total: 30, split: 15 }, "829051": { src: "spring", total: 30, split: 15 }, "829052": { src: "spring", total: 30, split: 15 }, "829201": { src: "spring", total: 30, split: 15 },
+        "829202": { src: "spring", total: 30, split: 15 }, "829501": { src: "spring", total: 30, split: 15 }, "829502": { src: "spring", total: 30, split: 15 }, "829651": { src: "spring", total: 30, split: 15 },
+        "829652": { src: "spring", total: 30, split: 15 }, "829801": { src: "spring", total: 30, split: 15 }, "829802": { src: "spring", total: 30, split: 15 }, "830111": { src: "spring", total: 30, split: 15 },
+        "830112": { src: "spring", total: 30, split: 15 }, "830171": { src: "spring", total: 30, split: 15 }, "830172": { src: "spring", total: 30, split: 15 }, "832501": { src: "spring", total: 30, split: 15 },
+        "849401": { src: "spring", total: 30, split: 15 }, "849402": { src: "spring", total: 30, split: 15 }, "849451": { src: "spring", total: 30, split: 15 }, "849452": { src: "spring", total: 30, split: 15 },
+        "849461": { src: "spring", total: 30, split: 15 }, "849462": { src: "spring", total: 30, split: 15 }, "849631": { src: "spring", total: 30, split: 15 }, "849632": { src: "spring", total: 30, split: 15 },
+        "849651": { src: "spring", total: 30, split: 15 }, "849652": { src: "spring", total: 30, split: 15 }, "850001": { src: "spring", total: 30, split: 15 }, "850002": { src: "spring", total: 30, split: 15 },
+        "850201": { src: "spring", total: 30, split: 15 }, "850202": { src: "spring", total: 30, split: 15 }, "850251": { src: "spring", total: 30, split: 15 }, "850252": { src: "spring", total: 30, split: 15 },
+        "850301": { src: "spring", total: 30, split: 15 }, "850302": { src: "spring", total: 30, split: 15 }, "850501": { src: "spring", total: 30, split: 15 }, "850502": { src: "spring", total: 30, split: 15 },
+        "850551": { src: "spring", total: 30, split: 15 }, "850552": { src: "spring", total: 30, split: 15 }, "850641": { src: "spring", total: 30, split: 15 }, "850642": { src: "spring", total: 30, split: 15 },
+        "850751": { src: "spring", total: 30, split: 15 }, "850752": { src: "spring", total: 30, split: 15 }, "851701": { src: "spring", total: 30, split: 15 }, "851801": { src: "spring", total: 30, split: 15 },
+        "851851": { src: "spring", total: 30, split: 15 }, "852261": { src: "spring", total: 30, split: 15 }, "852271": { src: "spring", total: 30, split: 15 }, "852281": { src: "spring", total: 30, split: 15 },
+        "852301": { src: "spring", total: 30, split: 15 }, "852451": { src: "spring", total: 30, split: 15 }, "853101": { src: "spring", total: 30, split: 15 }, "853102": { src: "spring", total: 30, split: 15 },
+        "853661": { src: "spring", total: 30, split: 15 }, "853671": { src: "spring", total: 30, split: 15 }, "853681": { src: "spring", total: 30, split: 15 }, "854001": { src: "spring", total: 30, split: 15 },
+        "854401": { src: "spring", total: 30, split: 15 }, "854501": { src: "spring", total: 30, split: 15 }, "855301": { src: "spring", total: 30, split: 15 }, "855351": { src: "spring", total: 30, split: 15 },
+        "855361": { src: "spring", total: 30, split: 15 }, "855371": { src: "spring", total: 30, split: 15 }, "856501": { src: "spring", total: 30, split: 15 }, "856701": { src: "spring", total: 30, split: 15 },
+        "859221": { src: "spring", total: 30, split: 15 }, "859222": { src: "spring", total: 30, split: 15 }, "861301": { src: "spring", total: 30, split: 15 }, "861541": { src: "spring", total: 30, split: 15 },
+        "861591": { src: "spring", total: 30, split: 15 }, "861971": { src: "spring", total: 30, split: 15 }, "862501": { src: "spring", total: 30, split: 15 }, "863151": { src: "spring", total: 30, split: 15 },
+        "863211": { src: "spring", total: 30, split: 15 }, "863901": { src: "spring", total: 30, split: 15 }, "864701": { src: "spring", total: 30, split: 15 }, "865801": { src: "spring", total: 30, split: 15 },
+        "866071": { src: "spring", total: 30, split: 15 }, "866201": { src: "spring", total: 30, split: 15 }, "867201": { src: "spring", total: 30, split: 15 }, "867231": { src: "spring", total: 30, split: 15 },
+        "867401": { src: "spring", total: 30, split: 15 }, "867831": { src: "spring", total: 30, split: 15 }, "867891": { src: "spring", total: 30, split: 15 }, "868001": { src: "spring", total: 30, split: 15 },
+        "868011": { src: "spring", total: 30, split: 15 }, "869051": { src: "spring", total: 30, split: 15 }, "869052": { src: "spring", total: 30, split: 15 }, "869501": { src: "spring", total: 30, split: 15 },
+        "869502": { src: "spring", total: 30, split: 15 }, "871801": { src: "spring", total: 30, split: 15 }, "871802": { src: "spring", total: 30, split: 15 }, "871901": { src: "spring", total: 30, split: 15 },
+        "871902": { src: "spring", total: 30, split: 15 }
+      };
+      function annualOf(c){ return (c && __ANNUAL[c.code]) || null; }
+      function annualRange(c){
+        var a = annualOf(c); if (!a) return null;
+        return c.term === "autumn" ? { from: a.split, to: a.total } : { from: 0, to: a.split };
+      }
+      /* 科目コードだけ渡される出欠まわりでは、表示中の学期のレコードを正とする
+         （通年科目で春のレコードを掴むと、秋でも第1〜15回を集計してしまう） */
+      function courseForSess(code){
+        var f = null;
+        COURSES.forEach(function(x){ if (!f && x.code === code && x.term === TT_TERM && !x.odVirtual) f = x; });
+        return f || byCode(code);
+      }
+      function sessBounds(c, total){ return annualRange(c) || { from: 0, to: total }; }
+      function __ensureAnnualClones(){
+        var have = {};
+        COURSES.forEach(function(c){ if (c) have[c.code + "|" + c.term + "|" + c.day + "|" + c.period] = 1; });
+        var clones = [];
+        COURSES.forEach(function(c){
+          var a = annualOf(c);
+          if (!a || c.odVirtual || c.annualVirtual || c.term !== a.src) return;
+          var v = {}; for (var k in c) v[k] = c[k];
+          v.term = a.src === "spring" ? "autumn" : "spring";
+          v.annualVirtual = true;
+          if (have[v.code + "|" + v.term + "|" + v.day + "|" + v.period]) return;
+          clones.push(v);
+        });
+        clones.forEach(function(v){ COURSES.push(v); });
+      }
+      /* 通年科目の開催週：その授業が実際にあった週だけを学期初めから数え、
+         各週のコマ日付を返す。丸ごと休講・冬季休業の週は数えない
+         （授業計画の「今週」判定が使う週テーマ型の数え方と同じ）。 */
+      function annualWeekDates(c){
+        var slots = offeringSlots(c);
+        if (!slots.length || !TERM_STARTS[c.term]) return [];
+        var base = parseDateStr(TERM_STARTS[c.term]); if (!base) return [];
+        var baseDow = (base.getDay() + 6) % 7, out = [];
+        for (var w = 1; w <= 40 && out.length < 20; w++){
+          var ds = [];
+          for (var si = 0; si < slots.length; si++){
+            var off = (slots[si].day - baseDow + 7) % 7;
+            var d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + (w - 1) * 7 + off);
+            if (isClassDay(d)) ds.push(d);
+          }
+          if (ds.length) out.push(ds);
+        }
+        return out;
+      }
+      __ensureAnnualClones();
       /* ===== 詳細データの遅延読み込み（軽量化 2026-11-22） =====
          成績評価・授業計画・概要など重い項目は courses-rich-N.js 側に残し、最初は軽い一覧だけ読む。
          科目の詳細を開いた時に、その科目が入っているファイル1つだけを読み込んで項目を合体させる。 */
@@ -7470,6 +7811,8 @@ window.__whenCoursesReady = function(cb){
       }
       function meetingsTotal(c){
         var si = sessionItems(c).length;
+        var __ar = annualRange(c);
+        if (__ar) return si ? (__ar.to - __ar.from) : 0;   /* 通年: この学期の回数だけ（春15／秋15）。計画未読込時は従来どおり0 */
         var slots = offeringSlots(c);
         if (!slots.length) return si;               /* オンデマンド等: 計画項目を開催として扱う */
         if (planConf(c) === "rule") return si;      /* 対応が規則として立つ科目は計画回数＝開催数 */
@@ -7511,6 +7854,18 @@ window.__whenCoursesReady = function(cb){
         var pos = -1;
         for (var i = 0; i < slots.length; i++){ if (slots[i].day === dow && slots[i].period === c.period) pos = i; }
         if (pos < 0) return -1;
+        var __ar2 = annualRange(c);
+        if (__ar2){
+          /* 通年: 計画は週に1回分なので、その日付が入る開催週の回へ対応させる。
+             週2コマでも同じ週の2コマは同じ回を指す。返すのは通年の通し番号。 */
+          var __wks = annualWeekDates(c);
+          for (var __wi = 0; __wi < __wks.length; __wi++){
+            for (var __di = 0; __di < __wks[__wi].length; __di++){
+              if (__wks[__wi][__di].getTime() === target.getTime()) return __ar2.from + __wi;
+            }
+          }
+          return -1;
+        }
         var count = 0;
         for (var w = 1; w <= 40; w++){
           for (var si = 0; si < slots.length; si++){
@@ -7797,8 +8152,10 @@ window.__whenCoursesReady = function(cb){
       }
       function sessCounts(code){
         var out = {a:0,l:0,x:0,c:0}; var m = sessState[code] || {};
-        Object.keys(m).forEach(function(k){ if (out[m[k]] !== undefined) out[m[k]]++; });
-        geoAutos.forEach(function(d){ if (d.code === code && !m[d.sessIdx] && out[d.kind] !== undefined) out[d.kind]++; });
+        var __r = annualRange(courseForSess(code));
+        function __in(i){ return !__r || (i >= __r.from && i < __r.to); }
+        Object.keys(m).forEach(function(k){ if (__in(parseInt(k, 10)) && out[m[k]] !== undefined) out[m[k]]++; });
+        geoAutos.forEach(function(d){ if (d.code === code && __in(d.sessIdx) && !m[d.sessIdx] && out[d.kind] !== undefined) out[d.kind]++; });
         return out;
       }
       /* 未記録の件数: 本人記録が無く、自動記録でも埋まっていない回だけを数える
@@ -7806,7 +8163,8 @@ window.__whenCoursesReady = function(cb){
       function unrecCount(code, c, st){
         var n = meetingsTotal(c) - st.a - st.l - st.x;
         var m = sessState[code] || {};
-        Object.keys(m).forEach(function(k){ if (m[k] === "c") n--; });
+        var __r2 = annualRange(c);
+        Object.keys(m).forEach(function(k){ var __i = parseInt(k, 10); if (m[k] === "c" && (!__r2 || (__i >= __r2.from && __i < __r2.to))) n--; });
         return Math.max(0, n);
       }
 
@@ -8300,7 +8658,7 @@ window.__whenCoursesReady = function(cb){
           __ensureDetail(c.code, function(){ maybeAutoRecordAttendance(); });
           return -2;
         }
-        if (planConf(c) === "rule" && idx >= meetingsTotal(c)) return -1; /* 計画回数を超える開催には書かない */
+        if (planConf(c) === "rule"){ var __gb = sessBounds(c, meetingsTotal(c)); if (idx < __gb.from || idx >= (annualOf(c) ? __gb.to : meetingsTotal(c))) return -1; } /* 計画回数を超える開催には書かない（通年はこの学期の範囲） */
         if (attDel[meetingId(c, idx)]) return -1; /* 本人が削除した開催には自動で書き戻さない */
         if (sessState[c.code] && sessState[c.code][idx]) return -1;      /* 本人記録は上書きしない */
         if (autoRecordFor(c.code, idx)) return -1;
@@ -8324,7 +8682,7 @@ window.__whenCoursesReady = function(cb){
           __ensureDetail(c.code, function(){ maybeAutoRecordAttendance(); });
           return -2;
         }
-        if (planConf(c) === "rule" && idx >= meetingsTotal(c)) return -1; /* 計画回数を超える開催には書かない */
+        if (planConf(c) === "rule"){ var __gb = sessBounds(c, meetingsTotal(c)); if (idx < __gb.from || idx >= (annualOf(c) ? __gb.to : meetingsTotal(c))) return -1; } /* 計画回数を超える開催には書かない（通年はこの学期の範囲） */
         if (attDel[meetingId(c, idx)]) return -1; /* 本人が削除した開催には自動で書き戻さない */
         if (sessState[c.code] && sessState[c.code][idx]) return -1;      /* 本人記録は上書きしない */
         if (autoRecordFor(c.code, idx)) return -1;
@@ -9181,6 +9539,7 @@ window.__whenCoursesReady = function(cb){
             }
           });
           if (typeof window.__applyOdClones === "function") window.__applyOdClones();
+          __ensureAnnualClones();
           /* 起動時に実体が無く保留していた ov を、到着した実体へ適用する */
           Object.keys(__pendingOv).forEach(function(k){
             var c = byKey[k]; if (!c) return;
@@ -9909,7 +10268,7 @@ window.__whenCoursesReady = function(cb){
               html += '<button class="cell course'+(isCancel ? " cancelled" : "")+(isNowCell ? " nowcell" : "")+'" style="background:'+cellBg+';color:'+cellInk+'" data-course="'+c.code+'" data-day="'+c.day+'" data-period="'+c.period+'" aria-label="'+esc(dispTitle(c))+' '+DAYS[di]+p.n+'限 '+p.s+'–'+p.e+' 教室 '+esc(roomTxt)+(chg ? "（今週の変更："+chg.label+"）" : "")+'">' +
                 (chg ? '<span class="chg-badge '+(chg.type === "cancel" ? "cb-cancel" : "cb-room")+'">'+(chg.type === "cancel" ? "休" : chg.label)+'</span>' : '') +
                 '<span class="cn'+titleCls(c)+'">'+cellTitleHtml(c)+'</span>' +
-                '<span class="room" style="color:'+(isCancel ? darkInkOf(c) : pillTextOf(c))+'">'+esc(cellRoom(roomTxt))+'</span></button>';
+                (cellRoom(roomTxt) ? '<span class="room" style="color:'+(isCancel ? darkInkOf(c) : pillTextOf(c))+'">'+esc(cellRoom(roomTxt))+'</span>' : '')+'</button>';
             } else {
               /* 空きコマは背景と同色の枠だけのマスとして見せる（＋なし）。タップでその曜限の追加シートが開く */
               html += '<button type="button" class="cell empty" data-add-day="'+di+'" data-add-period="'+p.n+'" aria-label="'+DAYS[di]+p.n+'限は空いています。タップして授業を追加"></button>';
@@ -9924,7 +10283,7 @@ window.__whenCoursesReady = function(cb){
             if (oc){
               html += '<button class="cell course" style="background:'+resBg(oc)+';color:'+resInk(oc)+'" data-course="'+oc.code+'" data-day="'+oc.day+'" data-period="'+oc.period+'" aria-label="'+esc(dispTitle(oc))+' '+DAYS[di]+' オンデマンド 教室 '+esc(oc.room)+'">' +
                 '<span class="cn'+titleCls(oc)+'">'+cellTitleHtml(oc)+'</span>' +
-                '<span class="room" style="color:'+pillTextOf(oc)+'">'+esc(cellRoom(oc.room))+'</span></button>';
+                (cellRoom(oc.room) ? '<span class="room" style="color:'+pillTextOf(oc)+'">'+esc(cellRoom(oc.room))+'</span>' : '')+'</button>';
             } else {
               html += '<button type="button" class="cell empty" data-add-day="'+di+'" data-add-period="7" aria-label="'+DAYS[di]+' オンデマンドは空いています。タップして授業を追加"></button>';
             }
@@ -10756,7 +11115,8 @@ window.__whenCoursesReady = function(cb){
           COURSES.forEach(function(x){ if (!c && x.code === code && x.day === day && x.period === period && x.term === TT_TERM) c = x; });
           if (!c) COURSES.forEach(function(x){ if (!c && x.code === code && x.day === day && x.period === period) c = x; });
         } /*KOMAZAWA-MOCK-DETAIL-TERM*/
-        if (!c && lastEntry[code]) c = lastEntry[code];
+        /* 通年科目は学期を切り替えたら、その学期のレコードを開く（前回の学期の詳細を持ち越さない） */
+        if (!c && lastEntry[code] && !(annualOf(lastEntry[code]) && TT_TERM && lastEntry[code].term !== TT_TERM)) c = lastEntry[code];
         if (!c){
           COURSES.forEach(function(x){ if (!c && x.code === code && isPlaced(x) && x.term === TT_TERM) c = x; });
         }
@@ -10867,10 +11227,20 @@ function __splitGrading(rows){
         var SESS_LABEL = { a:"出席", l:"遅刻", x:"欠席", c:"休講" };
         var planHtml = (function(){
           var items = planItems(c);
+          /* 通年: この学期の回だけを出す（春＝第1〜15回／秋＝第16〜30回）。
+             回の通し番号は変えないので、出欠のキーも従来のまま。 */
+          var __pr = annualRange(c);
+          if (__pr){
+            var __o = -1;
+            items = items.filter(function(x){
+              if (x.kind === "s"){ __o++; return __o >= __pr.from && __o < __pr.to; }
+              return __o + 1 >= __pr.from && __o + 1 < __pr.to;
+            });
+          }
           var sessTotal = items.filter(function(x){ return x.kind === "s"; }).length;
           var slotsN = offeringSlots(c).length;
           var wkNow = curWeekFor(c.term);
-          var ord = -1; var curPart = null;
+          var ord = (__pr ? __pr.from : 0) - 1; var curPart = null;
           /* 今週の回の判定（2026-12-07）：週番号＝回数とは決め打ちせず、学期開始日・
              その授業の曜日・全学休講日（NO_CLASS_DATES）と冬季休業を除いて、実際に
              開催される回／週を数える（meetingDate / isClassDay が出席モデルと同じ模型）。
@@ -10986,7 +11356,7 @@ function __splitGrading(rows){
           '</div>' +
           '<ul class="mini-rows">' +
             '<li><span class="k">担当教員</span><span class="v">'+esc(c.teacher)+'</span></li>' +
-            '<li><span class="k">年度 / 学期</span><span class="v">2026 / '+(c.term === "spring" ? "春学期" : "秋学期")+'</span></li>' +
+            '<li><span class="k">年度 / 学期</span><span class="v">2026 / '+(annualOf(c) ? "通年（"+(c.term === "spring" ? "春学期" : "秋学期")+"）" : (c.term === "spring" ? "春学期" : "秋学期"))+'</span></li>' +
             '<li><span class="k">登録コード</span><span class="v">'+esc(c.code)+'</span></li>' +
             (c.lottery ? '<li><span class="k">種別</span><span class="v">抽選科目</span></li>' : '') +
             (isOnDemandRec(c) ? '<li><span class="k">実施方法</span><span class="v">オンデマンド授業（曜日・時限なし）</span></li>' : '') +
@@ -10995,7 +11365,7 @@ function __splitGrading(rows){
           '<div class="panel"><div class="ph">成績評価</div>'+gradHtml+'</div>' +
           '<div class="panel"><div class="ph">授業計画 <span class="weekpill">'+curWeekFor(c.term)+'週目</span></div>'+planHtml+
             (geoAutos.some(function(d){ return d.code===code && geoEnabled && geoPerCourse[code] !== false; }) ? '<p class="src-note" style="margin-top:10px;line-height:1.75"><b>駒沢で自動</b>＝駒沢キャンパスにいた記録で埋まった回<br>違ったらその回をタップで修正（本人記録が優先）<br>確定は不要</p>' : '') +
-            '<p class="src-note" style="margin-top:8px">この授業は全'+sessionItems(c).length+'回です' + (function(){ var pi = planItems(c); var np = 0, nn = 0; pi.forEach(function(x){ if (x.kind === "p") np++; if (x.kind === "n") nn++; }); var t = ""; if (np) t += "。部の概要" + np + "件"; if (nn) t += (np ? "と" : "。") + "備考" + nn + "件"; if (t) t += "は授業回数に含めていません"; return t; })() + '。進行は休講・補講で前後します。各回をタップすると、その回だけの出欠を記録できます。</p>' + (planConf(c) === 'unresolved' ? '<p class="src-note" style="margin-top:8px">この科目はシラバスの記載形式のため、授業内容と開催回の対応が確定していません。出欠は開催順に記録されます。</p>' : '') + '</div>' +
+            '<p class="src-note" style="margin-top:8px">'+(function(){ var __a = annualOf(c), __r3 = annualRange(c); return __a ? 'この授業は通年で全'+__a.total+'回です（'+(c.term === "spring" ? "春学期" : "秋学期")+'は第'+(__r3.from+1)+'〜'+__r3.to+'回）' : 'この授業は全'+sessionItems(c).length+'回です'; })() + (function(){ var pi = planItems(c); var np = 0, nn = 0; pi.forEach(function(x){ if (x.kind === "p") np++; if (x.kind === "n") nn++; }); var t = ""; if (np) t += "。部の概要" + np + "件"; if (nn) t += (np ? "と" : "。") + "備考" + nn + "件"; if (t) t += "は授業回数に含めていません"; return t; })() + '。進行は休講・補講で前後します。各回をタップすると、その回だけの出欠を記録できます。</p>' + (planConf(c) === 'unresolved' ? '<p class="src-note" style="margin-top:8px">この科目はシラバスの記載形式のため、授業内容と開催回の対応が確定していません。出欠は開催順に記録されます。</p>' : '') + '</div>' +
           (function(){
             var nf = {};
             (function(){
@@ -11190,7 +11560,8 @@ function __splitGrading(rows){
           var code2 = curCourse.code;
           var m = sessState[code2] || {};
           var fillable = 0;
-          for (var i = 0; i < meetingsTotal(curCourse); i++){
+          var __pb = sessBounds(curCourse, meetingsTotal(curCourse));
+          for (var i = __pb.from; i < (annualOf(curCourse) ? __pb.to : meetingsTotal(curCourse)); i++){
             if (!m[i] && !isAutoSess(code2, i)) fillable++;
           }
           document.querySelectorAll("#course-body [data-att]").forEach(function(b){
@@ -11480,16 +11851,18 @@ function __splitGrading(rows){
       var SEM_LABEL = { a:"出席", l:"遅刻", x:"欠席", c:"休講" };
       var semSel = null; /* {code, idx} 選択中の回 */
       function semSessions(code){
-        var c = byCode(code); if (!c) return [];
+        var c = courseForSess(code); if (!c) return [];
         var m = sessState[code] || {};
         var total = meetingsTotal(c);
         var si = sessionItems(c);
         var conf = planConf(c);
         var slots = offeringSlots(c);
         var out = [];
-        for (var mi = 0; mi < total; mi++){
+        var __sb = sessBounds(c, total);
+        var __wks2 = annualOf(c) ? annualWeekDates(c) : null;
+        for (var mi = __sb.from; mi < (annualOf(c) ? __sb.to : total); mi++){
           var mapped = (conf === "rule" && si[mi]) ? si[mi] : null;
-          var dt = slots.length ? meetingDate(c, mi) : null;
+          var dt = __wks2 ? ((__wks2[mi - __sb.from] || [])[0] || null) : (slots.length ? meetingDate(c, mi) : null);
           var dateLbl = dt ? ((dt.getMonth() + 1) + "/" + dt.getDate() + "（" + "日月火水木金土"[dt.getDay()] + "）") : "";
           var topic = mapped ? mapped.topic : (dateLbl || ("第" + (mi + 1) + "回"));
           var nLbl = mapped ? mapped.kai : (mi + 1);
@@ -11514,7 +11887,7 @@ function __splitGrading(rows){
       function attLimitOf(code, total){ var m = attLimitMap(); var v = m[code]; if (typeof v === "number" && isFinite(v)){ v = Math.floor(v); if (v < 0) v = 0; if (v > total) v = total; return v; } return 0; }
       function attLimitSet(code, v){ var m = attLimitMap(); if (v === null) delete m[code]; else m[code] = v; try { localStorage.setItem("komazawa-mikata-att-limit-v1", JSON.stringify(m)); } catch(e){} /* 第43弾：スナップショット（attLim）経由でアカウント同期にも載せる */ try { if (typeof __save === "function") __save(); } catch(e){} }
       function renderSem(code){
-        var c = byCode(code); if (!c) return;
+        var c = courseForSess(code); if (!c) return;
         var body = document.getElementById("sem-body"); if (!body) return;
         var list = semSessions(code);
         var cnt = { a:0, l:0, x:0, c:0, rest:0 };
@@ -11525,7 +11898,7 @@ function __splitGrading(rows){
         var remain = Math.max(0, limit - cnt.x);
         var p = PERIODS[c.period-1] || { s:"", e:"" };
         var html = '<div class="course-hero" style="background:'+resBg(c)+';color:'+resInk(c)+'"><div class="en">'+esc(c.en)+'</div><h2>'+esc(dispTitle(c))+(window.__catChip?window.__catChip(c):'')+'</h2>' +
-          '<p style="margin:8px 0 0;font-size:12.5px;opacity:.92">'+((c.day<0||!c.period) ? ((typeof isOnDemandRec === "function" && isOnDemandRec(c)) ? 'オンデマンド' : '曜日時限未定') : (c.period===8 ? DAYS[c.day]+' オンデマンド' : DAYS[c.day]+c.period+'限（'+p.s+'–'+p.e+'）'))+'・'+esc(c.room)+' ・ 全'+total+'回</p></div>';
+          '<p style="margin:8px 0 0;font-size:12.5px;opacity:.92">'+((c.day<0||!c.period) ? ((typeof isOnDemandRec === "function" && isOnDemandRec(c)) ? 'オンデマンド' : '曜日時限未定') : (c.period===8 ? DAYS[c.day]+' オンデマンド' : DAYS[c.day]+c.period+'限（'+p.s+'–'+p.e+'）'))+'・'+esc(c.room)+' ・ '+(annualOf(c) ? '通年全'+annualOf(c).total+'回（この学期は'+total+'回）' : '全'+total+'回')+'</p></div>';
         html += '<p style="font-size:13px;line-height:1.7;margin:0 0 12px">位置情報から出欠を自動で記録しています。違っている回は、タップして上書きできます。</p>';
         if (planConf(c) === 'unresolved') html += '<p style="font-size:12.5px;line-height:1.7;margin:0 0 12px">この科目はシラバスの記載形式のため、授業内容と開催回の対応が確定していません。出欠は開催日ごとに記録されます。</p>';
         html += '<div class="sem-sum">' +
@@ -12668,7 +13041,7 @@ function __splitGrading(rows){
               html += '<button type="button" class="cell course'+(on ? " rev-on" : "")+'" style="background:'+resBg(shim)+';color:'+resInk(shim)+'" data-rev="'+c.code+'" aria-pressed="'+(on ? "true" : "false")+'" aria-label="'+esc(dispTitle(c))+' '+DAYS[di]+p.n+'限 '+p.s+'–'+p.e+' 教室 '+esc(c.room)+(on ? "。単位は取得済み。タップで取り消し" : "。タップで単位を取れたことにする")+'">' +
                 (on ? '<span class="rev-check" aria-hidden="true">✓</span>' : '') +
                 '<span class="cn'+titleCls(shim)+'">'+titleHtml(shim)+'</span>' +
-                '<span class="room" style="color:'+pillTextOf(shim)+'">'+esc(c.room.split(" ")[0])+'</span></button>';
+                (cellRoom(c.room) ? '<span class="room" style="color:'+pillTextOf(shim)+'">'+esc(cellRoom(c.room))+'</span>' : '')+'</button>';
             } else {
               html += '<div class="cell empty" aria-hidden="true"></div>';
             }
@@ -12843,30 +13216,33 @@ function __splitGrading(rows){
          counters, the plan rows and 画面B can never disagree. Sessions with a 
          auto record are never filled or returned: a manual record stays absolute. */
       function attFillable(code){
-        var c = byCode(code); if (!c) return 0;
+        var c = courseForSess(code); if (!c) return 0;
         var m = sessState[code] || {}; var n = 0;
-        for (var i = 0; i < meetingsTotal(c); i++){ if (!m[i] && !isAutoSess(code, i)) n++; }
+        var __b1 = sessBounds(c, meetingsTotal(c));
+        for (var i = __b1.from; i < (annualOf(c) ? __b1.to : meetingsTotal(c)); i++){ if (!m[i] && !isAutoSess(code, i)) n++; }
         return n;
       }
       function attFillOne(code, kind){
-        var c = byCode(code); if (!c) return false;
+        var c = courseForSess(code); if (!c) return false;
         if (!sessState[code]) sessState[code] = {};
         var m = sessState[code];
-        for (var i = 0; i < meetingsTotal(c); i++){
+        var __b2 = sessBounds(c, meetingsTotal(c));
+        for (var i = __b2.from; i < (annualOf(c) ? __b2.to : meetingsTotal(c)); i++){
           if (!m[i] && !isAutoSess(code, i)){ m[i] = kind; touchSess(code, i); attState[code] = sessCounts(code); return true; }
         }
         return false; /* 未記録が尽きたら増えない（上限ガード） */
       }
       function attReturnOne(code, kind){
-        var c = byCode(code); if (!c) return false;
+        var c = courseForSess(code); if (!c) return false;
         var m = sessState[code] || {};
-        for (var j = meetingsTotal(c) - 1; j >= 0; j--){
+        var __b3 = sessBounds(c, meetingsTotal(c));
+        for (var j = (annualOf(c) ? __b3.to : meetingsTotal(c)) - 1; j >= __b3.from; j--){
           if (m[j] === kind){ delete m[j]; touchSess(code, j); attState[code] = sessCounts(code); return true; }
         }
         return false;
       }
       function attSetCount(code, kind, target){
-        var c = byCode(code); if (!c) return sessCounts(code)[kind] || 0;
+        var c = courseForSess(code); if (!c) return sessCounts(code)[kind] || 0;
         var cur = sessCounts(code)[kind];
         var max = cur + attFillable(code);
         target = Math.max(0, Math.min(max, Math.floor(target) || 0));
@@ -13624,7 +14000,7 @@ function __splitGrading(rows){
             html += '<button type="button" class="tl-ev course" data-tl-course="' + c.code + '" data-tl-day="' + c.day + '" data-tl-period="' + c.period + '" style="' + pos + "background:" + bg + ";color:" + ink + '" aria-label="' + esc(dispTitle(c)) + " " + time + " 教室 " + esc(ev.room) + (ev.cancelled ? "（休講）" : ev.roomChanged ? "（教室変更）" : "") + clipAria + '">' +
               '<span class="tl-ev-t">' + time + "</span>" +
               '<span class="tl-ev-name">' + esc(dispTitle(c)) + "</span>" +
-              '<span class="tl-ev-sub">' + esc(ev.room.split(" ")[0]) + "</span>" +
+              (cellRoom(ev.room) ? '<span class="tl-ev-sub">' + esc(cellRoom(ev.room)) + "</span>" : "") +
               clipNote +
               (ev.cancelled ? '<span class="tl-ev-tag cancel">休講</span>' : ev.roomChanged ? '<span class="tl-ev-tag room">教室変更</span>' : "") + "</button>";
           } else if (ev.allday) {
@@ -14180,7 +14556,7 @@ function __splitGrading(rows){
               html += '<div class="cell course' + (isCancel ? " cancelled" : "") + '" style="background:' + (isCancel ? "#E9E3DB" : resBg(shim)) + ";color:" + (isCancel ? darkInkOf(shim) : resInk(shim)) + '" aria-label="' + esc(t.name || "") + " " + DAYS[di] + p.n + "限 " + p.s + "–" + p.e + " 教室 " + esc(roomTxt) + (o ? (isCancel ? "（今日は休講）" : "（今日は教室変更）") : "") + '">' +
                 (o ? '<span class="chg-badge ' + (isCancel ? "cb-cancel" : "cb-room") + '">' + (isCancel ? "休" : "教室変更") + "</span>" : "") +
                 '<span class="cn' + titleCls(shim) + '">' + cellTitleHtml(shim) + "</span>" +
-                '<span class="room" style="color:' + (isCancel ? darkInkOf(shim) : pillTextOf(shim)) + '">' + esc(cellRoom(roomTxt)) + "</span></div>";
+                (cellRoom(roomTxt) ? '<span class="room" style="color:' + (isCancel ? darkInkOf(shim) : pillTextOf(shim)) + '">' + esc(cellRoom(roomTxt)) + "</span>" : "") + "</div>";
             } else {
               html += '<div class="cell empty"></div>';
             }
