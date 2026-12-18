@@ -3646,7 +3646,11 @@ html[data-appearance="light"] .task-remain.soon{ color:#C22F47; }
 </style>
 <style id="today-chip-fix">.tt .dh.today{ background:#462B73 !important; color:#fff !important; } #view-tt .sem-pill{ background:var(--app-card); border:1px solid transparent; box-shadow:0 1px 3px rgba(20,16,24,.05); border-radius:999px; justify-content:center; font-size:16px; }</style>
 <style id="cell-text-fix">
-#tt-grid .cell.course .cn{ font-size:11px !important; font-weight:800; line-height:1.22; display:block !important; -webkit-line-clamp:unset !important; -webkit-box-orient:unset !important; overflow:visible !important; }
+#tt-grid .cell.course .cn{ font-size:11px !important; font-weight:800; line-height:1.22; display:-webkit-box !important; -webkit-line-clamp:5 !important; -webkit-box-orient:vertical !important; overflow:hidden !important; }
+/* master62: セルより背の高い科目名（複合タイトル等）が上下のセルへ
+   描き出されて重なる事故の修正。セル内に収まる題名（5行まで）は従来どおり。 */
+#tt-grid .cell.course{ overflow:hidden; }
+#tt-grid .cell.course .cn.f-xs{ font-size:8.8px !important; line-height:1.2 !important; letter-spacing:-.03em; }
 #tt-grid .cell .room, #sheet-friend .cell .room, #view-admin-user .cell .room{ font-size:10.6px; font-weight:800; background:transparent !important; border-radius:0; padding:0; }
 #tt-grid .cell.course{ justify-content:center; }
 #tt-grid .cell.course .chg-badge.cb-cancel{ width:17px; height:17px; padding:0; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:10px; }
@@ -10217,6 +10221,7 @@ window.__whenCoursesReady = function(cb){
       }
       function titleCls(c){
         var len = String(dispTitle(c)).replace(/\s/g, "").length;
+        if (len > 24) return " f-s f-xs";
         if (len > 14) return " f-s";
         if (len > 10) return " f-m";
         return "";
@@ -11266,7 +11271,8 @@ function __splitGrading(rows){
               if (__has){ __meetWeeks++; if (__w === wkNow) __themeMi = __meetWeeks - 1; }
             }
           }
-          function __weekCur(mi){
+          function __weekCur(mi0){
+            var mi = mi0 - (__pr ? __pr.from : 0);   /* 学期内の序数へ直す（Sophia #400 と同じ変換）。通年以外は __pr が無く従来と同一 */
             if (!__wkSlots.length || !__wkBase) return false;
             if (__themeMi >= 0 || (__wkSlots.length >= 2 && sessTotal > 0 && sessTotal <= 16)) return mi === __themeMi;
             /* (bv) 計画の項目数が実際の開催回数より少ない複数曜限科目（例：週3コマで計画28項目）では、
