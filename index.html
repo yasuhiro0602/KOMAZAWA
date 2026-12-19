@@ -118,7 +118,7 @@
          の従来タグも残す。 -->
     <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;900&family=Noto+Serif+JP:wght@600;700&family=M+PLUS+Rounded+1c:wght@500;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'" />
     <noscript><link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;500;700;900&family=Noto+Serif+JP:wght@600;700&family=M+PLUS+Rounded+1c:wght@500;700&display=swap" rel="stylesheet" /></noscript>
-    <script>(function(){try{var m=localStorage.getItem("komazawa-mikata-appearance");if(m==="dark"||m==="light"){document.documentElement.setAttribute("data-appearance",m);}window.__appearanceMode=(m==="dark"||m==="light")?m:(m===null?"light":"system");if(m===null){document.documentElement.setAttribute("data-appearance","light");}/*KOMAZAWA-MOCK-APPEARANCE-LIGHT-DEFAULT*/}catch(e){window.__appearanceMode="system";}})();</script>
+    <script>(function(){try{var m=localStorage.getItem("komazawa-mikata-appearance");if(m==="dark"||m==="light"){document.documentElement.setAttribute("data-appearance",m);}window.__appearanceMode=(m==="dark"||m==="light")?m:"system";}catch(e){window.__appearanceMode="system";}})();</script>
     <style id="app-splash-style">
       /* 起動スプラッシュ（master3）：キャンパス建物の白線画イラスト
          （ユーザーの写真から作成、駒澤カラーの紫 #462B73 地に MIKATA ロゴ
@@ -7772,7 +7772,7 @@ window.__whenCoursesReady = function(cb){
         if (typeof window.__rgTtChanged === "function"){ try{ window.__rgTtChanged(); }catch(e){} }
       }
       var CHECK_LABEL = { pass:["照合：合格","b-pass"], part:["照合：一部","b-part"], not:["照合：未確認","b-not"] };
-      var SEGCOLORS = ["#462B73","#0e7c7b","#3d5a99","#8a8f3d","#7a4f9d","#cf6f92","#96613a","#7A5AA8"] /*KOMAZAWA-MOCK-SEGCOLORS-READABLE*/;
+      var SEGCOLORS = ["#00B8A9","#8358F5","#F0408C","#FF9F1C","#34A853","#cf6f92","#96613a","#7A5AA8"] /*KOMAZAWA-MOCK-SEGCOLORS-READABLE*/;
       var attState = {}; /* code -> {a,l,x} (derived from per-session records) */
       var sessState = {}; /* code -> { planIndex: "a"|"l"|"x" } : which session was missed is kept, not just a count */
       /* ===== 授業計画・開催・出欠の分離モデル（2026-12-06 正式実装） =====
@@ -10017,9 +10017,36 @@ window.__whenCoursesReady = function(cb){
       function saveProfile(){
         var name = (document.getElementById("pf-name").value || "").trim();
         var err = document.getElementById("pf-err");
-        if (!name){ err.textContent = "表示名を入力してください。"; var fn1 = document.getElementById("pf-name"); fn1.classList.add("pf-invalid"); fn1.addEventListener("input", function h1(){ fn1.classList.remove("pf-invalid"); fn1.removeEventListener("input", h1); }); fn1.focus({ preventScroll: true }); if (err.scrollIntoView) err.scrollIntoView({ block: "center", behavior: "smooth" }); return; }
-        var userId = (document.getElementById("pf-userid").value || "").trim().replace(/^@+/, "").toLowerCase();
-        if (!/^[a-z0-9_.]{3,20}$/.test(userId)){ err.textContent = "ユーザー名（@ID）は、半角の英数字と「_」「.」で3〜20文字にしてください。"; var fu1 = document.getElementById("pf-userid"); fu1.classList.add("pf-invalid"); fu1.addEventListener("input", function h2(){ fu1.classList.remove("pf-invalid"); fu1.removeEventListener("input", h2); }); fu1.focus({ preventScroll: true }); if (err.scrollIntoView) err.scrollIntoView({ block: "center", behavior: "smooth" }); return; }
+        /* エラー文（#pf-err）は保存ボタンの直上に出る。入力欄へのフォーカス
+           移動で画面が跳ぶと見えなくなるため、表示後にボタンごと画面内へ
+           寄せて、メッセージが必ず目に入るようにする。 */
+        function pfScrollToErr(){
+          var tgt = document.getElementById("pf-save") || err;
+          setTimeout(function(){ if (tgt && tgt.scrollIntoView) tgt.scrollIntoView({ block: "center", behavior: "smooth" }); }, 80);
+        }
+        function pfFieldErr(input, msg){
+          err.textContent = msg;
+          if (input){
+            input.classList.add("pf-invalid");
+            input.addEventListener("input", function h(){ input.classList.remove("pf-invalid"); input.removeEventListener("input", h); });
+            input.focus({ preventScroll: true });
+          }
+          pfScrollToErr();
+        }
+        if (!name){ pfFieldErr(document.getElementById("pf-name"), "表示名を入力してください。"); return; }
+        var idInput = document.getElementById("pf-userid");
+        var userId = (idInput.value || "").trim().replace(/^@+/, "").toLowerCase();
+        /* @ID の検証は「@ID を変更したときだけ」行う。シートを開いた時点の
+           値（pfDraft.userId）と入力欄の生値を比べ、触っていなければ検証
+           しない。既存の @ID が空欄・大文字・ハイフン・日本語等で現在の
+           正規表現に合わないアカウントでも、名前・写真など他の項目の保存が
+           @ID の状態に引きずられて失敗し続ける不具合の修正。 */
+        var initialId = (pfDraft && typeof pfDraft.userId === "string") ? pfDraft.userId : (profile.userId || "");
+        var idChanged = (idInput.value || "") !== initialId;
+        if (idChanged && userId && !/^[a-z0-9_.]{3,20}$/.test(userId)){ pfFieldErr(idInput, "ユーザー名（@ID）は、半角の英数字と「_」「.」で3〜20文字にしてください。"); return; }
+        /* 未変更なら既存の @ID をそのまま保持する（正規化で勝手に書き換えない）。
+           変更の結果が空なら「未設定」として保存を通す（下で案内を出す）。 */
+        if (!idChanged) userId = profile.userId || "";
         var prevName = profile.name;
         var prevUserId = profile.userId;
         profile.name = name;
@@ -10045,6 +10072,8 @@ window.__whenCoursesReady = function(cb){
            永続化されなかった）。 */
         if (typeof __save === "function") __save();
         document.getElementById("sheet-profile").classList.remove("on");
+        /* @ID 未設定のまま保存した場合は、エラーではなく案内を出す */
+        if (!userId && typeof showSylToast === "function") showSylToast("@ID は未設定です（友だち追加に使います）");
         /* 第9弾：ログイン中は @ID・表示名の変更を Firestore の users/{uid} にも
            保存する（@ID の重複チェック付き）。重複していたらローカル側も
            元に戻して編集シートを開き直し、理由を表示する。通信エラーの
@@ -10062,6 +10091,7 @@ window.__whenCoursesReady = function(cb){
               if (idInput) idInput.value = userId;
               var errTaken = document.getElementById("pf-err");
               if (errTaken) errTaken.textContent = "そのユーザー名は既に使われています";
+              pfScrollToErr();
               try { pfRenderPreview(); } catch (e) {}
             }
           }).catch(function(){ /* 通信失敗時もローカル変更は保持する */ });
@@ -10079,6 +10109,7 @@ window.__whenCoursesReady = function(cb){
               if (errProf) errProf.textContent = res.reason === "toolarge"
                 ? "画像が大きすぎてサーバーに保存できませんでした。別の画像を選んでください。（この端末には保存されています）"
                 : "サーバーへの保存に失敗しました。通信環境を確認して、もう一度保存してください。（この端末には保存されています）";
+              pfScrollToErr();
             }
           }).catch(function(){ /* ブリッジ自体の失敗時も端末内の変更は保持する */ });
         }
@@ -11225,7 +11256,7 @@ function __splitGrading(rows){
         }).join("") + '</div><ul class="grade-legend">' + gradList.map(function(x){
           var g = x.g; var seg = SEGCOLORS[x.i%SEGCOLORS.length]; var gv = (g[2] === "" || g[2] == null) ? 0 : g[2];
           var gn = (g[1] && g[1] !== "\uFF08なし\uFF09" && g[1] !== "なし") ? g[1] : "";
-          return '<li><span class="dot" style="background:'+seg+'"></span><span>'+esc(g[0])+(gn?'<span class="gn">'+esc(gn)+'</span>':"")+'</span><span class="pc" style="color:'+seg+'">'+gv+'%</span></li>';
+          return '<li><span class="dot" style="background:'+seg+'"></span><span>'+esc(g[0])+(gn?'<span class="gn">'+esc(gn)+'</span>':"")+'</span><span class="pc">'+gv+'%</span></li>';
         }).join("") + '</ul>' : '';
         if (!gradHtml && c.grading && c.grading.length){ /*KOMAZAWA-MOCK-GRADING-TEXT*/ var gtxt = c.grading.filter(function(g){ return g && g[0]; }).map(function(g){ var gn2 = (g[1] && g[1] !== "\uFF08なし\uFF09" && g[1] !== "なし") ? g[1] : ""; return '<li><span>'+esc(g[0])+(gn2?'<span class="gn">'+esc(gn2)+'</span>':"")+'</span></li>'; }).join(""); if (gtxt) gradHtml = '<ul class="grade-legend">' + gtxt + '</ul>'; }
         if (!sessState[code]) sessState[code] = {};
@@ -17227,7 +17258,7 @@ function __splitGrading(rows){
         var b = e.target && e.target.closest ? e.target.closest("[data-lang-choice]") : null;
         if (b) applyLang(b.getAttribute("data-lang-choice"));
       });
-      function currentAppearance(){ try { var m = localStorage.getItem("komazawa-mikata-appearance"); return (m === "dark" || m === "light") ? m : (m === null ? "light" : "system"); /*KOMAZAWA-MOCK-APPEARANCE-LIGHT-DEFAULT*/ } catch (e) { return "system"; } }
+      function currentAppearance(){ try { var m = localStorage.getItem("komazawa-mikata-appearance"); return (m === "dark" || m === "light") ? m : "system"; } catch (e) { return "system"; } }
       function renderAppearanceSheet(){
         var cur = currentAppearance();
         document.querySelectorAll("[data-appearance-choice]").forEach(function(b){
@@ -32536,20 +32567,24 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
              スナップショット（username / displayName の控え）は書き換えない。 */
         window.__fbSaveIdentity = async (identity) => {
           const acct = window.__fbAccount;
-          if (!acct || !identity || !identity.username) return { ok: false, reason: "error" };
+          if (!acct || !identity) return { ok: false, reason: "error" };
           try {
-            const snap = await getDocs(query(collection(db, "users"), where("username", "==", identity.username), limit(5)));
-            let taken = false;
-            snap.forEach((d) => { if (d.id !== acct.uid) taken = true; });
-            if (taken) return { ok: false, reason: "taken" };
-            await setDoc(doc(db, "users", acct.uid), {
-              username: identity.username,
-              displayName: identity.displayName || ""
-            }, { merge: true });
-            acct.username = identity.username;
+            /* @ID が空（未設定）のときは表示名だけを保存する。@ID の状態を
+               理由に表示名の保存まで失敗させない。サーバー側の username は
+               空で上書きしない（次回ログイン時はサーバーの値が正）。 */
+            if (identity.username) {
+              const snap = await getDocs(query(collection(db, "users"), where("username", "==", identity.username), limit(5)));
+              let taken = false;
+              snap.forEach((d) => { if (d.id !== acct.uid) taken = true; });
+              if (taken) return { ok: false, reason: "taken" };
+            }
+            const idPayload = { displayName: identity.displayName || "" };
+            if (identity.username) idPayload.username = identity.username;
+            await setDoc(doc(db, "users", acct.uid), idPayload, { merge: true });
+            if (identity.username) acct.username = identity.username;
             acct.displayName = identity.displayName || "";
             const nmEl = el("fb-name"); if (nmEl) nmEl.textContent = acct.displayName || "（名前未設定）";
-            const idEl2 = el("fb-id"); if (idEl2) idEl2.textContent = "@" + acct.username;
+            const idEl2 = el("fb-id"); if (idEl2) idEl2.textContent = acct.username ? "@" + acct.username : "";
             return { ok: true };
           } catch (e) {
             console.warn("プロフィール（@ID・表示名）の保存に失敗しました", e);
