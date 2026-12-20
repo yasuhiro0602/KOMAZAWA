@@ -4039,6 +4039,22 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
 #view-tt .tt-fill .next-strip, #view-tt .tt-fill .tt-dash,
 #view-tt .tt-fill .credits-bar{ flex:0 0 auto; }
 #view-tt .tt-fill .tt{ flex:1 1 auto; height:auto; }
+/* master73 (2026-12-20): 単位バー下の死に領域とスクロール喪失の修正。
+   master70 で .tt-fill を height:100% にした結果、(1) 閉状態では
+   scrollHeight == clientHeight になって縦スワイプの移動量が 0 に
+   なった（master68 までは +110px 分つねにスクロールできた）。
+   (2) バーの下に、バーの margin-bottom 12px + #view-tt の
+   padding-bottom 20px + タブバーの margin-top 10px = 42px の
+   背景だけの領域が残った（従来は折り目の下で見えなかった）。
+   直しは下端の積み重ねを畳むこと：#view-tt の padding-bottom と
+   バーの margin-bottom を 0 にし、バーの下端をコンテンツ領域の
+   下端に揃える。グリッド（flex:1）が空いた 32px を吸収して
+   画面高さいっぱいに伸び、残る間隔はタブバー自身の margin
+   （浮動ピルの通常間隔）だけになる。単位パネル開状態の挙動は
+   master69 のまま（パネルがコンテンツ高さを押し上げて
+   #view-tt がスクロールする。セルは潰れない）。 */
+#view-tt{ padding-bottom:0; }
+#view-tt .tt-fill .credits-bar{ margin-bottom:0; }
 </style>
 <style id="credits-flow-fix">
 /* master69 (2026-12-20): 単位内訳は .tt-fill の外（通常フロー）で開く。
