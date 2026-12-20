@@ -7190,12 +7190,7 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
               .fb-apple-btn:active{ transform:scale(.985); }
  </style>
 <style id="ugc-safety-style">
-/* master66 (Guideline 1.2): ログイン前の規約同意とUGC安全対策の見た目 */
-.fb-terms-agree{ margin:12px 0 2px; border-radius:12px; padding:2px 4px;}
-.fb-terms-agree.need{ background:#fdeef0; outline:2px solid #c22f47; padding:10px;}
-.fb-terms-label{ display:flex; gap:9px; align-items:flex-start; font-size:12.5px; line-height:1.75; color:var(--app-sub); cursor:pointer;}
-.fb-terms-label input{ width:20px; height:20px; margin:2px 0 0; flex:0 0 auto; accent-color:var(--claret);}
-.fb-terms-label a{ color:var(--claret); font-weight:700;}
+/* master66 (Guideline 1.2): UGC安全対策の見た目（ログイン前の規約同意ゲートは master68 で撤去し、みなし同意のみにした） */
 .ugc-actions{ display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;}
 .ugc-act-btn{ border:1.5px solid var(--app-line); background:var(--app-card); color:var(--app-ink); border-radius:999px; padding:9px 16px; font:inherit; font-size:13.5px; font-weight:700; cursor:pointer;}
 .ugc-act-btn.danger{ color:#c22f47; border-color:#e5b7bf;}
@@ -7213,10 +7208,7 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
               <h3>アカウント</h3>
               <div id="fb-logged-out">
                 <p>Googleアカウントでログインすると、あなたの @ID とQRコードが本物になります。@ID を伝えたりQRコードを見せたりして、実際に友だちとつながれるようになります。</p>
- <div class="fb-terms-agree" id="fb-terms-agree">
-<label class="fb-terms-label" for="terms-agree-chk"><input type="checkbox" id="terms-agree-chk" /><span><a href="terms.html">利用規約</a>と<a href="privacy.html">プライバシーポリシー</a>に同意します。本アプリでは、不適切な投稿や他の利用者への迷惑行為を一切容認しません。違反した場合は、投稿の削除やアカウントの停止を行うことがあります。</span></label>
-</div>
-<div class="fb-login-row">
+ <div class="fb-login-row">
                   <button type="button" class="profile-edit-btn" id="btn-google-login"><svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="#4285F4" d="M23.5 12.3c0-.9-.1-1.5-.3-2.2H12v4.3h6.5c-.1 1.1-.8 2.7-2.4 3.8l3.7 2.9c2.3-2.1 3.7-5.2 3.7-8.8z"/><path fill="#34A853" d="M12 24c3.2 0 5.9-1.1 7.9-2.9l-3.7-2.9c-1 .7-2.4 1.2-4.2 1.2-3.2 0-5.9-2.1-6.8-5.1L1.3 17.2C3.3 21.2 7.3 24 12 24z"/><path fill="#FBBC05" d="M5.2 14.3c-.2-.7-.4-1.5-.4-2.3s.1-1.6.4-2.3L1.3 6.8C.5 8.4 0 10.1 0 12s.5 3.6 1.3 5.2l3.9-2.9z"/><path fill="#EA4335" d="M12 4.7c1.8 0 3 .8 3.7 1.4l3.3-3.2C17.9 1.1 15.2 0 12 0 7.3 0 3.3 2.8 1.3 6.8l3.9 2.9c.9-2.9 3.6-5 6.8-5z"/></svg>Googleでログイン</button>
                   <button type="button" class="fb-apple-btn" id="btn-apple-login"><svg viewBox="0 0 384 512" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M318.7 268.7c-.2-36.7 16.4-64.4 50-84.8-18.8-26.9-47.2-41.7-84.7-44.6-35.5-2.8-74.3 20.7-88.5 20.7-15 0-49.4-19.7-76.4-19.7C63.3 141.2 4 184.8 4 273.5q0 39.3 14.4 81.2c12.8 36.7 59 126.7 107.2 125.2 25.2-.6 43-17.9 75.8-17.9 31.8 0 48.3 17.9 76.4 17.9 48.6-.7 90.4-82.5 102.6-119.3-65.2-30.7-61.7-90-61.7-91.9zm-56.6-164.2c27.3-32.4 24.8-61.9 24-72.5-24.1 1.4-52 16.4-67.9 34.9-17.5 19.8-27.8 44.3-25.6 71.9 26.1 2 49.9-11.4 69.5-34.3z"/></svg>Appleでサインイン</button>
                 </div>
@@ -34274,8 +34266,6 @@ window.__fbLoadFeedback = async () => {
  applyLoggedIn(user, data);
 /* 計測（2026-12-05）：今日のアクティブを記録する（失敗は無音） */
 recordDailyActivity(user);
-/* master66: 規約同意の記録（失敗は無音） */
-recordTermsAgreement(user);
 /* master66: ブロック一覧（users/{uid}/private/blocked）を読み、
 口コミ表示へ反映する。失敗しても端末内の控えで継続する。 */
 try {
@@ -34360,45 +34350,8 @@ if (window.__ugcBlock) window.__ugcBlock.syncFromServer();
         });
         window.addEventListener("pagehide", () => { try { __usageFlush(); } catch (e) { /* 計測の失敗で本体を止めない */ } });
 
- /* master66 (Guideline 1.2): ログイン前に利用規約への明示同意を必須に
-する。チェック状態は端末に控え（mikata-terms-agree-v1）、ログインが
-成立したら users/{uid} に同意日時も記録する（recordTermsAgreement）。
-口コミゲート等のプログラム経由クリックも同じハンドラを通るため、
-未同意ならここで止まり、マイページのチェック欄へ案内される。 */
-const TERMS_AGREE_KEY = "mikata-terms-agree-v1";
-function termsAgreedNow() {
-const chk = el("terms-agree-chk");
-if (chk) return!!chk.checked;
-try { return localStorage.getItem(TERMS_AGREE_KEY) === "1";} catch (e) { return false;}
-}
-function requireTermsAgreement() {
-if (termsAgreedNow()) return true;
-setLoginStatus("ログインには、利用規約とプライバシーポリシーへの同意が必要です。上のチェックを入れてください。");
-const box = el("fb-terms-agree");
-if (box) { box.classList.add("need"); try { box.scrollIntoView({ block: "center", behavior: "smooth"});} catch (e) {}}
-return false;
-}
-(function initTermsAgree() {
-const chk = el("terms-agree-chk");
-if (!chk) return;
-try { if (localStorage.getItem(TERMS_AGREE_KEY) === "1") chk.checked = true;} catch (e) {}
-chk.addEventListener("change", () => {
-try { localStorage.setItem(TERMS_AGREE_KEY, chk.checked? "1": "0");} catch (e) {}
-const box = el("fb-terms-agree");
-if (box && chk.checked) box.classList.remove("need");
-});
-})();
-async function recordTermsAgreement(user) {
-try {
-if (!user ||!user.uid) return;
-if (!termsAgreedNow()) return;
-await setDoc(doc(db, "users", user.uid), { termsAgreedAt: serverTimestamp(), termsVersion: "2026-12-19"}, { merge: true});
-} catch (e) { /* 同意記録の失敗でログインを止めない */}
-}
-
-const loginBtn = el("btn-google-login");
+ const loginBtn = el("btn-google-login");
  if (loginBtn) loginBtn.addEventListener("click", async () => {
-if (!requireTermsAgreement()) return;
 setLoginStatus("Googleのログイン画面を開いています…");
           try {
             if (isNativeApp()) {
@@ -34430,7 +34383,6 @@ setLoginStatus("Googleのログイン画面を開いています…");
            同じ status 表示で出す。 */
         const appleLoginBtn = el("btn-apple-login");
  if (appleLoginBtn) appleLoginBtn.addEventListener("click", async () => {
-if (!requireTermsAgreement()) return;
 setLoginStatus("Appleのログイン画面を開いています…");
           try {
             if (isNativeApp()) {
