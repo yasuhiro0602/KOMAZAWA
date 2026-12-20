@@ -3973,15 +3973,21 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
 #sheet-friend .tt .cell.course .cn.f-xs{ font-size:8.8px !important; line-height:1.2 !important; letter-spacing:-.03em; }
 #sheet-friend .tt .cell.course{ justify-content:center; }
 #sheet-friend .tt .cell.course .chg-badge.cb-cancel{ width:17px; height:17px; padding:0; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:10px; }
-#sheet-friend .tt .cell.course .cn{ font-size:11.9px !important; line-height:1.24 !important; }
-#sheet-friend .tt .cell.course .cn.f-m{ font-size:11.4px !important; line-height:1.25 !important; }
-#sheet-friend .tt .cell.course .cn.f-s{ font-size:10.4px !important; line-height:1.24 !important; letter-spacing:-.02em; }
+#sheet-friend .tt .cell.course .cn.f-m{ font-size:10.6px !important; }
+#sheet-friend .tt .cell.course .cn.f-s{ font-size:9.6px !important; line-height:1.26 !important; letter-spacing:-.02em; }
 </style>
 <style id="cellfit-fix">
 /* cellfit-fix v2 (2026-12-06): 段階フォント有効化＋科目名を一回り大きく＋帯・余白を詰めて授業セルを縦に広げる */
-#tt-grid .cell.course .cn{ font-size:11.9px !important; line-height:1.24 !important; }
-#tt-grid .cell.course .cn.f-m{ font-size:11.4px !important; line-height:1.25 !important; }
-#tt-grid .cell.course .cn.f-s{ font-size:10.4px !important; line-height:1.24 !important; letter-spacing:-.02em; }
+/* master74 (2026-12-20): セルサイズをソフィアに統一（康裕の指示
+   「全部の大学ソフィアのサイズにして」「文字のこぼれがないように」）。
+   段階フォントの実効値をソフィアライブ実測に合わせた：基本の拡大指定
+   （11.9px）は撤去し、cell-text-fix の 11px/1.22（ソフィアの実効値と
+   同一）を効かせる。f-m はソフィア cellfit と同じ 10.6px（行間は
+   1.22 が効く）、f-s はソフィア cellfit と同じ 9.6px/1.26。
+   科目名の収容は master62 のクランプ（5行・overflow:hidden）が
+   担うため、セル外への文字の描き出しは起きない。 */
+#tt-grid .cell.course .cn.f-m{ font-size:10.6px !important; }
+#tt-grid .cell.course .cn.f-s{ font-size:9.6px !important; line-height:1.26 !important; letter-spacing:-.02em; }
 #view-tt .tt{ grid-template-rows:21px 1fr 1fr 17px 1fr 1fr 1fr 1fr minmax(72px,.72fr); gap:2px !important; }
 /* master72 (2026-12-20): grid-template-rows の !important を外した。
    これが renderTT のインライン行テンプレート（表示時限数に追従する
@@ -3991,13 +3997,15 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
    実機）。!important を外せば、インライン未設定時（スナップショット
    描画）は従来どおりこの規則が効き（他規則より後勝ち）、renderTT
    実行後はインラインが勝つ。gap の !important は無変更。 */
-#view-tt .next-strip{ padding-top:5px !important; padding-bottom:5px !important; margin-bottom:4px !important; }
-#view-tt{ padding-top:0px !important; }
+#view-tt .next-strip{ padding-top:7px !important; padding-bottom:7px !important; margin-bottom:6px !important; }
+#view-tt{ padding-top:2px !important; }
 /* master38: next-strip はスナップショット描画時点で空（高さ12px）で、
-   起動描画で1行分（12.8px x 1.65 + padding/border 12px）に育ち、
+   起動描画で1行分（12.8px x 1.65 + padding/border 16px）に育ち、
+   （master74: 帯のパディングをソフィアの 7px/7px に統一したため
+   予約量を 12px から 16px に追随させた）
    グリッドを押し下げて縮めていた。充填後の高さを予約し、空→充填で
    グリッドが動かないようにする。 */
-#view-tt .next-strip{ min-height:calc(12.8px * 1.65 + 12px); }
+#view-tt .next-strip{ min-height:calc(12.8px * 1.65 + 16px); }
 </style>
 <style id="ttfill-fix">
 /* ttfill-fix (2026-12-07): 時間割グリッドとタブバーの間のデッドスペースを消す。
@@ -4029,32 +4037,33 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
    Rows/cells/times/オンデマ行 untouched; the tab bar is untouched.
    Wide-screen max-height caps (780/820px) and the short-screen
    min-heights still apply, as before. */
-/* master70 (2026-12-20): .tt-fill の +110px oversize を廃止し height:100% に。
-   実機でグリッド下端と単位バーの間に大きな空白が出た（康裕の実機スクショ）。
-   列の高さを画面ちょうどにし、バー（列の最後の子）は常に行間 12px で
-   グリッドの直下に来る。グリッドの 1fr 行・最小高さ・上限の規則は無変更。
-   内訳パネル（master69）は従来どおり .tt-fill の後ろの通常フローで開く。 */
-#view-tt .tt-fill{ display:flex; flex-direction:column; height:100%; }
+/* master70 (2026-12-20): .tt-fill の +110px oversize を廃止し height:100% に
+   した（バーは常に行間 12px でグリッドの直下）。← master74 で撤回。
+   master74 (2026-12-20): セルサイズのソフィア統一＋実機スワイプの再修正。
+   master70 の height:100% は「はみ出し自体」を消したため、閉状態で
+   scrollHeight == clientHeight になり、どのエンジンでも縦スワイプが
+   成立しなくなった（Chromium では仕様どおりに見えたが、実機
+   build 49 = master73 でも「まだスワイプしてもなおらない」）。
+   ソフィア（本家・実機で問題なし）は calc(100% + 110px) で単位バーが
+   常に折り目の下にあり、閉状態でも 110px のスクロール移動量が
+   常にある。master74 はソフィアの寸法モデルに戻す：グリッドは flex:1
+   で1画面分を埋めてセル寸法がソフィアライブ実測と一致し、バーは
+   折り目の下、初期表示にデッドスペースは出ない。単位パネルは
+   master69 のまま .tt-fill の外（通常フロー）で開き、グリッド
+   寸法は開閉で不変（ソフィアの cb-open は内訳の長さでグリッドが
+   伸びるが、駒澤の master69 の不変条件を優先する）。 */
+#view-tt .tt-fill{ display:flex; flex-direction:column; height:calc(100% + 110px); }
 #view-tt .tt-fill .appbar, #view-tt .tt-fill #announce-banner,
 #view-tt .tt-fill .next-strip, #view-tt .tt-fill .tt-dash,
 #view-tt .tt-fill .credits-bar{ flex:0 0 auto; }
-#view-tt .tt-fill .tt{ flex:1 1 auto; height:auto; }
-/* master73 (2026-12-20): 単位バー下の死に領域とスクロール喪失の修正。
-   master70 で .tt-fill を height:100% にした結果、(1) 閉状態では
-   scrollHeight == clientHeight になって縦スワイプの移動量が 0 に
-   なった（master68 までは +110px 分つねにスクロールできた）。
-   (2) バーの下に、バーの margin-bottom 12px + #view-tt の
-   padding-bottom 20px + タブバーの margin-top 10px = 42px の
-   背景だけの領域が残った（従来は折り目の下で見えなかった）。
-   直しは下端の積み重ねを畳むこと：#view-tt の padding-bottom と
-   バーの margin-bottom を 0 にし、バーの下端をコンテンツ領域の
-   下端に揃える。グリッド（flex:1）が空いた 32px を吸収して
-   画面高さいっぱいに伸び、残る間隔はタブバー自身の margin
-   （浮動ピルの通常間隔）だけになる。単位パネル開状態の挙動は
-   master69 のまま（パネルがコンテンツ高さを押し上げて
-   #view-tt がスクロールする。セルは潰れない）。 */
-#view-tt{ padding-bottom:0; }
-#view-tt .tt-fill .credits-bar{ margin-bottom:0; }
+#view-tt .tt-fill .tt{ flex:1 1 auto; height:auto; min-height:0; }
+/* master73 (2026-12-20) の2宣言（#view-tt padding-bottom:0 /
+   バーの margin-bottom:0）は height:100% モデル前提の調整だった
+   ため master74 で撤回した。calc(100% + 110px) モデルでは下端の
+   積み重ね（バーの margin-bottom 12px + #view-tt の
+   padding-bottom 20px）はソフィアと同じで、スクロール最下部での
+   バー→タブバー間隔はソフィアと同じ 42px（タブバー自身の
+   margin-top 10px を含む）になる。 */
 </style>
 <style id="credits-flow-fix">
 /* master69 (2026-12-20): 単位内訳は .tt-fill の外（通常フロー）で開く。
