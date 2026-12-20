@@ -3982,7 +3982,15 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
 #tt-grid .cell.course .cn{ font-size:11.9px !important; line-height:1.24 !important; }
 #tt-grid .cell.course .cn.f-m{ font-size:11.4px !important; line-height:1.25 !important; }
 #tt-grid .cell.course .cn.f-s{ font-size:10.4px !important; line-height:1.24 !important; letter-spacing:-.02em; }
-#view-tt .tt{ grid-template-rows:21px 1fr 1fr 17px 1fr 1fr 1fr 1fr minmax(72px,.72fr) !important; gap:2px !important; }
+#view-tt .tt{ grid-template-rows:21px 1fr 1fr 17px 1fr 1fr 1fr 1fr minmax(72px,.72fr); gap:2px !important; }
+/* master72 (2026-12-20): grid-template-rows の !important を外した。
+   これが renderTT のインライン行テンプレート（表示時限数に追従する
+   正しい行構成）を殺し、実描画行より1トラック多い固定9トラックで
+   描かれていたため、最下段に minmax(72px,.72fr) の空トラック（実測
+   74px）が残り、グリッド下〜単位バーの間に空白が出ていた（康裕の
+   実機）。!important を外せば、インライン未設定時（スナップショット
+   描画）は従来どおりこの規則が効き（他規則より後勝ち）、renderTT
+   実行後はインラインが勝つ。gap の !important は無変更。 */
 #view-tt .next-strip{ padding-top:5px !important; padding-bottom:5px !important; margin-bottom:4px !important; }
 #view-tt{ padding-top:0px !important; }
 /* master38: next-strip はスナップショット描画時点で空（高さ12px）で、
