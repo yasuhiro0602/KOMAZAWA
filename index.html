@@ -4007,6 +4007,18 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
 #view-tt .tt-fill .credits-bar{ flex:0 0 auto; }
 #view-tt .tt-fill .tt{ flex:1 1 auto; height:auto; }
 </style>
+<style id="credits-flow-fix">
+/* master69 (2026-12-20): 単位内訳は .tt-fill の外（通常フロー）で開く。
+   以前は内訳が .credits-bar の中（固定高 calc(100% + 110px) のフレックス
+   列の内側）に描かれ、開くたびに内訳の高さぶん時間割グリッド（1fr 行）
+   が縮んでセルが潰れた（実測・実ブラウザ：グリッド 670.5→592.3px、
+   セル 82.4→69.3px）。内訳は #tt-credits-panel（.tt-fill の直後）に
+   描くので、開閉でグリッドの寸法は変わらず、下のレイアウトが押される
+   （画面はスクロールする）。バーの見出しは従来どおり .tt-fill 内。 */
+#tt-credits-panel{ display:none; }
+#tt-credits-panel.on{ display:block; background:var(--app-card); border:1px solid var(--app-line);
+  border-radius:16px; box-shadow:0 1px 3px rgba(20,16,24,.04); padding:6px 14px 14px; margin:0 0 12px; }
+</style>
 <style id="weeklabel-fix">
 /* weeklabel-fix (2026-12-07): 「今週は第何週か」を時間割上部に常時表示する。
    The timetable appbar only showed the semester name, so the current week
@@ -4118,9 +4130,10 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
             <div class="tt-dash" id="tt-week-changes" hidden></div>
             <div class="tt-dash" id="tt-deadlines" hidden></div>
             <div class="tt" id="tt-grid" role="grid" aria-label="週間時間割"></div>
-            <div class="credits-bar" id="tt-credits-bar" aria-label="今学期の合計単位数。タップで内訳を開閉"></div>
-            </div>
-          </div>
+ <div class="credits-bar" id="tt-credits-bar" aria-label="今学期の合計単位数。タップで内訳を開閉"></div>
+</div>
+<div id="tt-credits-panel"></div>
+</div>
 
           <script id="snap-boot">
 /* ===== master22 (2026-12-09): スナップショット即時表示ブート =====
@@ -6972,9 +6985,8 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
                 <h3>表示する時限数</h3>
                 <p>授業がない時限の行は消せます。行を消しても、その行の科目データは消えません（表示だけ隠れます）。</p>
                 <div class="density-seg" id="ttset-maxp" role="group" aria-label="表示する時限数">
-                  <button type="button" data-maxp="5" aria-pressed="false">5限まで</button>
-                  <button type="button" data-maxp="6" aria-pressed="false">6限まで</button>
-                  <button type="button" data-maxp="7" aria-pressed="true" class="on">7限まで</button>
+                  <button type="button" data-maxp="5" aria-pressed="true" class="on">5限まで</button>
+                  <button type="button" data-maxp="7" aria-pressed="false">7限まで（夜間）</button>
                 </div>
                 <p class="ttset-note" id="ttset-note"></p>
               </div>
@@ -10455,7 +10467,7 @@ window.__whenCoursesReady = function(cb){
          第20弾：土曜・オンデマのトグルは fullstate に保持する（ttMaxP と同じ経路）。
          保存値が無い初回だけ、配置済み科目（土曜＝day 5／オンデマ＝period 7）が
          あれば ON を初期値にして、置いた科目が黙って消えて見える事故を防ぐ。 */
-      var TT_MAXP = 7;      /* 表示する最大の時限（5 / 6 / 7） */
+      var TT_MAXP = 5;      /* 表示する最大の時限（5 / 7）。初期表示は 5 */
       var TT_SHOW_OD = true; /* オンデマンド行の表示 */
       var TT_SHOW_SAT = false; /* 土曜日の表示（第20弾。初回は復元時に配置から初期化） */
       /* Part1 A: semantic break hints only (not a display-name field — the formal
@@ -10685,7 +10697,7 @@ window.__whenCoursesReady = function(cb){
         });
         var note = document.getElementById("ttset-note");
         if (note) note.innerHTML = hiddenP.length
-          ? "隠れている行に科目があります：" + hiddenP.map(esc).join("、") + "。データは残っているので、時限数を戻すとまた表示されます。"
+          ? "隠れている行に科目があります：" + hiddenP.filter(function(v, i, a){ return a.indexOf(v) === i; }).map(esc).join("、") + "。データは残っているので、時限数を戻すとまた表示されます。"
           : "";
         var satNote = document.getElementById("ttset-sat-note");
         if (satNote) satNote.innerHTML = hiddenSat.length
@@ -11128,7 +11140,7 @@ window.__whenCoursesReady = function(cb){
         var nx = findNext(TODAY_IDX, mins);
         if (!nx){
           var anyToday = false;
-          for (var pi = 1; pi <= TT_MAXP; pi++){ if (courseAt(TODAY_IDX, pi)){ anyToday = true; break; } }
+          for (var pi = 1; pi <= 7; pi++){ if (courseAt(TODAY_IDX, pi)){ anyToday = true; break; } }
           if (!anyToday){ for (var oi = 0; oi < COURSES.length; oi++){ var oc = COURSES[oi]; if (oc && oc.period === 8 && oc.day === TODAY_IDX && oc.term === TT_TERM && coursePlaced(oc.code)){ anyToday = true; break; } } }
           if (anyToday) setStrip("今日の授業は終わりました", ""); else { setStrip("", ""); if (main.parentElement) main.parentElement.style.display = "none"; }
           setNsTarget(null);
@@ -11582,7 +11594,7 @@ function __splitGrading(rows){
             var sv = sessState[code][mi] || "";
             var auto = (!sv && geoEnabled && geoPerCourse[code] !== false) ? autoRecordFor(code, mi) : null;
             if (auto){
-              return extra.concat(['<li class="sess has-auto'+(cur?' cur':"")+'" data-sess="'+mi+'" role="button" tabindex="0" aria-label="第'+it.kai+'回は駒沢キャンパスにいた記録から自動で「'+SESS_LABEL[auto.kind]+'」と記録されています（タップで本人記録に直せます）"><span class="wn">'+it.kai+'</span><span>'+esc(topic)+'<span class="auto-badge">駒沢で自動</span></span>'+(cur?'<span class="thisweek">今週</span>':"")+'<span class="sess-chip s'+(auto.kind==="a"?"aa":auto.kind==="l"?"al":"ax")+'" data-chip="'+mi+'"'+(cur?' style="margin-left:6px"':"")+'>'+GEO_AUTO_LABEL[auto.kind]+'</span></li>']);
+              return extra.concat(['<li class="sess has-auto'+(cur?' cur':"")+'" data-sess="'+mi+'" role="button" tabindex="0" aria-label="第'+it.kai+'回は駒沢キャンパスにいた記録から自動で「'+SESS_LABEL[auto.kind]+'」と記録されています（タップで本人記録に直せます）"><span class="wn">'+it.kai+'</span><span>'+esc(topic)+'</span>'+(cur?'<span class="thisweek">今週</span>':"")+'<span class="sess-chip s'+(auto.kind==="a"?"aa":auto.kind==="l"?"al":"ax")+'" data-chip="'+mi+'"'+(cur?' style="margin-left:6px"':"")+'>'+GEO_AUTO_LABEL[auto.kind]+'</span></li>']);
             }
             return extra.concat(['<li class="sess'+(cur?' cur':"")+'" data-sess="'+mi+'" role="button" tabindex="0" aria-label="第'+it.kai+'回の出欠を記録（タップで 出席→遅刻→欠席→休講→未記録）"><span class="wn">'+it.kai+'</span><span>'+esc(topic)+'</span>'+(cur?'<span class="thisweek">今週</span>':"")+'<span class="sess-chip '+(sv?("s"+sv):"")+'" data-chip="'+mi+'"'+(cur?' style="margin-left:6px"':"")+'>'+(sv?SESS_LABEL[sv]:"未記録")+'</span></li>']);
           }).reduce(function(a,b){ return a.concat(b); }, []).join("");
@@ -11654,7 +11666,7 @@ function __splitGrading(rows){
           courseSchedHTML(c) +
           '<div class="panel"><div class="ph">成績評価</div>'+gradHtml+'</div>' +
           '<div class="panel"><div class="ph">授業計画 <span class="weekpill">'+curWeekFor(c.term)+'週目</span></div>'+planHtml+
-            (geoAutos.some(function(d){ return d.code===code && geoEnabled && geoPerCourse[code] !== false; }) ? '<p class="src-note" style="margin-top:10px;line-height:1.75"><b>駒沢で自動</b>＝駒沢キャンパスにいた記録で埋まった回<br>違ったらその回をタップで修正（本人記録が優先）<br>確定は不要</p>' : '') +
+            (geoAutos.some(function(d){ return d.code===code && geoEnabled && geoPerCourse[code] !== false; }) ? '<p class="src-note" style="margin-top:10px;line-height:1.75">キャンパスにいた記録で<b>自動で埋まった回</b>は、違ったらその回をタップで修正できます（本人記録が優先）<br>確定は不要</p>' : '') +
             '<p class="src-note" style="margin-top:8px">'+(function(){ var __a = annualOf(c), __r3 = annualRange(c); return __a ? 'この授業は通年で全'+__a.total+'回です（'+(c.term === "spring" ? "春学期" : "秋学期")+'は第'+(__r3.from+1)+'〜'+__r3.to+'回）' : 'この授業は全'+sessionItems(c).length+'回です'; })() + (function(){ var pi = planItems(c); var np = 0, nn = 0; pi.forEach(function(x){ if (x.kind === "p") np++; if (x.kind === "n") nn++; }); var t = ""; if (np) t += "。部の概要" + np + "件"; if (nn) t += (np ? "と" : "。") + "備考" + nn + "件"; if (t) t += "は授業回数に含めていません"; return t; })() + '。進行は休講・補講で前後します。各回をタップすると、その回だけの出欠を記録できます。</p>' + (planConf(c) === 'unresolved' ? '<p class="src-note" style="margin-top:8px">この科目はシラバスの記載形式のため、授業内容と開催回の対応が確定していません。出欠は開催順に記録されます。</p>' : '') + '</div>' +
           (function(){
             var nf = {};
@@ -13219,8 +13231,15 @@ function __splitGrading(rows){
           bar.innerHTML = '<button type="button" class="cb-head" id="tt-credits-toggle" aria-expanded="'+(termBarOpen ? "true" : "false")+'" aria-controls="tt-credits-detail">' +
             '<span class="cb-label"><b>今学期の合計単位数</b></span>' +
             '<span class="cb-num"><strong>'+total+'</strong><span>単位</span></span>' +
-            '<span class="cb-chev" aria-hidden="true">▾</span></button>' +
-            (termBarOpen ? '<div id="tt-credits-detail" class="mi-collapse"><div class="mi-collapse-in">' + termBreakdownHTML(false) + '</div></div>' : '');
+            '<span class="cb-chev" aria-hidden="true">▾</span></button>';
+          /* master69: 内訳は .tt-fill の外の通常フロー（#tt-credits-panel）へ描く。
+             バーの中（固定高フレックス列の内側）に描くと、開くたびに内訳の
+             高さぶんグリッドが縮んでセルが潰れるため。 */
+          var cpanel = document.getElementById("tt-credits-panel");
+          if (cpanel){
+            cpanel.classList.toggle("on", termBarOpen);
+            cpanel.innerHTML = termBarOpen ? '<div id="tt-credits-detail" class="mi-collapse"><div class="mi-collapse-in">' + termBreakdownHTML(false) + '</div></div>' : '';
+          }
           var tg = document.getElementById("tt-credits-toggle");
           if (tg) tg.addEventListener("click", function(){ termBarOpen = !termBarOpen; renderCreditsBar(); });
         }
@@ -21053,7 +21072,14 @@ function __splitGrading(rows){
             localStorage.setItem("komazawa-mikata-av-mig1", "1");
           }
         } catch (e) {}
-        try { if (typeof d.ttMaxP === "number") TT_MAXP = d.ttMaxP; } catch (e) {}
+        try {
+          /* 5限初期表示：保存値 5 だけ明示的選択として採用。旧デフォルト 7
+             （最大時限と一致）は明示的選択と区別できないため再導出する：
+             6・7限の配置済み科目があれば 7、なければ 5。保存値 6（旧ボタン）
+             も同様に再導出する（6限ボタンの廃止に伴う）。 */
+          if (typeof d.ttMaxP === "number" && d.ttMaxP === 5) TT_MAXP = 5;
+          else TT_MAXP = COURSES.some(function(c){ return isPlaced(c) && c.period >= 6 && c.period <= 7; }) ? 7 : 5;
+        } catch (e) {}
         try {
           /* 第20弾：土曜・オンデマ行トグルの復元。保存値があればそれに従う。
              無い（この版の初回）場合は、ここまでに復元済みの配置から初期値を
