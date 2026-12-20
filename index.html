@@ -7044,7 +7044,7 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
                 <p>授業がない時限の行は消せます。行を消しても、その行の科目データは消えません（表示だけ隠れます）。</p>
                 <div class="density-seg" id="ttset-maxp" role="group" aria-label="表示する時限数">
                   <button type="button" data-maxp="5" aria-pressed="true" class="on">5限まで</button>
-                  <button type="button" data-maxp="7" aria-pressed="false">7限まで（夜間）</button>
+                  <button type="button" data-maxp="6" aria-pressed="false">6限まで</button>
                 </div>
                 <p class="ttset-note" id="ttset-note"></p>
               </div>
@@ -7342,6 +7342,7 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
             </div>
             <p style="margin:18px 8px 0;font-size:12px;line-height:1.7;color:#8a8a95;text-align:center">本アプリは、時間割・出欠・課題の管理と科目情報の閲覧ができるサービスです。履修登録など正式な手続きは大学の公式システムで行ってください。</p>
             <div style="text-align:center;padding:20px 0 8px;font-size:12px;color:#8a8a95"><a href="terms.html" style="color:#8a8a95;text-decoration:none">利用規約</a><span style="margin:0 10px;color:#c9c9d1">|</span><a href="privacy.html" style="color:#8a8a95;text-decoration:none">プライバシーポリシー</a></div>
+            <p id="web-ver" style="margin:0 8px 4px;font-size:11px;color:#8a8a95;text-align:center">Web master75</p>
             
           </div>
 
@@ -10438,7 +10439,7 @@ window.__whenCoursesReady = function(cb){
         }
       }
 
-      function byCode(code){ for (var i=0;i<COURSES.length;i++) if (COURSES[i].code===code) return COURSES[i]; return null; }
+      function byCode(code){ for (var i=0;i<COURSES.length;i++) if (String(COURSES[i].code)===String(code)) return COURSES[i]; return null; }
       /* master70: 学期を指定して引く。byCode はコードの最初のレコードを
          返すため、春・秋に分割されたレコード（春が先頭）では秋学期の
          集計が byCode + term 一致の絞り込みで全て落ち、単位合計が
@@ -18288,6 +18289,13 @@ function __splitGrading(rows){
           var r = myReviews[i];
           if (crevKey(r.code, r.teacher) === k && r.year === year) return r;
         }
+        /* 自分のレビュー一覧に読み込まれた他端末分（crevRemoteMine）も探す。
+           これが無いと、他端末で投稿したレビューの編集フォームが空の
+           新規入力になっていた（2026-12-21 master75）。 */
+        for (var m = 0; m < crevRemoteMine.length; m++){
+          var mr = crevRemoteMine[m];
+          if (crevKey(mr.code, mr.teacher) === k && mr.year === year) return mr;
+        }
         /* 端末内に無ければ、Firestore 上の自分の分（他端末で投稿した分）を探す */
         var myUid = crevMyUid();
         var remote = crevRemote[k];
@@ -18674,6 +18682,7 @@ function __splitGrading(rows){
           if (qPend.juujitsu) mine.juujitsu = qPend.juujitsu;
           mine.ts = Date.now();
           qPend = {};
+          if (mine && myReviews.indexOf(mine) < 0) myReviews.push(mine);
           if (typeof __save === "function") __save();
           crevSyncToFirestore(mine);
           syncCrevMineCount();
@@ -18921,6 +18930,8 @@ function __splitGrading(rows){
           };
           myReviews.push(saved);
         }
+        /* 他端末分（Firestore 由来）を編集した場合は端末内にも取り込む */
+        if (saved && myReviews.indexOf(saved) < 0) myReviews.push(saved);
         if (typeof __save === "function") __save();
         crevSyncToFirestore(saved);
         crevThanksKey = crevKey(c.code, c.teacher);
@@ -20848,20 +20859,36 @@ function __splitGrading(rows){
           b.addEventListener("click", function(){
             var id = b.getAttribute("data-crvedit");
             var r = null;
-            crevMineAll().forEach(function(x){ if (x.id === id) r = x; });
+            crevMineAll().forEach(function(x){ if (String(x.id) === String(id)) r = x; });
             if (!r) return;
-            var c = (typeof byCode === "function") ? byCode(r.code) : null;
-            if (!c) return;
-            document.getElementById("sheet-creview-mine").classList.remove("on");
-            openCreview(c, "form");
+            var open = function(){
+              var c = (typeof byCode === "function") ? byCode(r.code) : null;
+              if (!c){
+                /* カタログに無い科目（年度替わりで消えた科目等）でも、
+                   レビュー自身の情報からフォームを開く。タップを
+                   無言で無反応にしない（2026-12-21 master75）。 */
+                c = { code: String(r.code), teacher: r.teacher || "", title: String(r.code),
+                      term: (r.term && String(r.term).indexOf("秋") >= 0) ? "autumn" : "spring", credits: 0 };
+              }
+              document.getElementById("sheet-creview-mine").classList.remove("on");
+              openCreview(c, "form");
+            };
+            /* 科目カタログ（courses-light.js）は遅延ロードで、起動直後は
+               時間割に入れた科目しか引けない。未到着なら到着を待ってから
+               開く（従来は科目引き null で無言 return し、編集ボタンが
+               タップ無反応になっていた。2026-12-21 康裕の実機報告）。 */
+            var c0 = (typeof byCode === "function") ? byCode(r.code) : null;
+            if (c0) open();
+            else if (typeof window.__whenCoursesReady === "function") window.__whenCoursesReady(open);
+            else open();
           });
         });
         body.querySelectorAll("[data-crvdel]").forEach(function(b){
           b.addEventListener("click", function(){
             var id = b.getAttribute("data-crvdel");
             var target = null;
-            crevMineAll().forEach(function(x){ if (x.id === id) target = x; });
-            myReviews = myReviews.filter(function(x){ return x.id !== id; });
+            crevMineAll().forEach(function(x){ if (String(x.id) === String(id)) target = x; });
+            myReviews = myReviews.filter(function(x){ return String(x.id) !== String(id); });
             if (typeof __save === "function") __save();
             if (target) crevDeleteFromFirestore(target);
             renderCrevMine();
@@ -21185,20 +21212,26 @@ function __splitGrading(rows){
           }
         } catch (e) {}
         try {
-          /* 5限初期表示：保存値 5 だけ明示的選択として採用。旧デフォルト 7
-             （最大時限と一致）は明示的選択と区別できないため再導出する：
-             6・7限の配置済み科目があれば 7、なければ 5。保存値 6（旧ボタン）
-             も同様に再導出する（6限ボタンの廃止に伴う）。
-             再導出は復元がカタログ到着前に走る場合があるため、保存済み
-             placed キー（code|day|period）でも判定する（COURSES が空の
-             早期復元で 5 に決め打ちし、800ms 間隔の保存で上書きされる
-             事故を防ぐ）。OD 複製は period 8 のため 6-7 の範囲に含まない。 */
+          /* master75 (2026-12-21): 時限数の導出をソフィアの現行ルールに統一。
+             従来の駒澤ルールは「6・7限の配置済み科目があれば 7限表示」で、
+             7限科目が1つあるだけで常に7行表示になり、固定高のグリッドを
+             10トラックで割るためセル高がソフィアより小さくなっていた
+             （康裕の実機比較 2026-12-21。寸法モデル自体は master74 で
+             ソフィアと一致済みで、食い違っていたのは表示行数の導出だった）。
+             ソフィアは「保存値5だけを明示的な選択として採用し、それ以外は
+             6限の配置済み科目があれば 6、なければ 5」に再導出する
+             （上限6。超過した科目は隠れ行リストに出る）。駒澤も同じ
+             導出に揃える。再導出は復元がカタログ到着前に走る場合が
+             あるため、保存済み placed キー（code|day|period）でも
+             判定する（COURSES が空の早期復元で 5 に決め打ちし、
+             800ms 間隔の保存で上書きされる事故を防ぐ）。
+             OD 複製は period 8 のため対象に含まない。 */
           if (typeof d.ttMaxP === "number" && d.ttMaxP === 5) TT_MAXP = 5;
           else {
-            var __hasLate = false;
-            try { if (d.placed) Object.keys(d.placed).forEach(function(k){ var pp = parseInt(k.split("|")[2], 10); if (pp >= 6 && pp <= 7) __hasLate = true; }); } catch (e) {}
-            if (!__hasLate) { try { __hasLate = COURSES.some(function(c){ return isPlaced(c) && c.period >= 6 && c.period <= 7; }); } catch (e) {} }
-            TT_MAXP = __hasLate ? 7 : 5;
+            var __has6 = false;
+            try { if (d.placed) Object.keys(d.placed).forEach(function(k){ var pp = parseInt(k.split("|")[2], 10); if (pp === 6) __has6 = true; }); } catch (e) {}
+            if (!__has6) { try { __has6 = COURSES.some(function(c){ return isPlaced(c) && c.period === 6; }); } catch (e) {} }
+            TT_MAXP = __has6 ? 6 : 5;
           }
         } catch (e) {}
         try {
