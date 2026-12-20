@@ -4193,6 +4193,36 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
 <div id="tt-credits-panel"></div>
 </div>
 
+          <script id="webmig76">
+/* ===== master76 (2026-12-21): Web 版数ゲート移行 =====
+   Web の版数が変わった最初の起動では、保存済み fullstate の
+   snap（起動スナップショット）だけを全キーから取り除く。
+   snap は旧版のコードが旧い表示設定（行数など）を焼き込んで
+   保存した描画キャッシュで、有効性チェックに Web の版数が
+   無いため、状態が自己整合している限り Web を更新しても
+   旧形状を描き続けた。snap を落とせば本編が現行コードで
+   描き直し、snap は現行の導出で作り直される。snap 以外の
+   保存内容（時間割・課題・出欠・プロフィール等）には触れない。 */
+(function(){
+  try {
+    var V = "76";
+    var K = "komazawa-mikata-webmig-v1";
+    if (localStorage.getItem(K) === V) return;
+    var keys = [];
+    for (var i = 0; i < localStorage.length; i++){
+      var key = localStorage.key(i);
+      if (key && key.indexOf("komazawa-mikata-fullstate-v1") === 0) keys.push(key);
+    }
+    keys.forEach(function(key){
+      try {
+        var d = JSON.parse(localStorage.getItem(key) || "null");
+        if (d && d.snap){ delete d.snap; localStorage.setItem(key, JSON.stringify(d)); }
+      } catch (e) {}
+    });
+    localStorage.setItem(K, V);
+  } catch (e) {}
+})();
+</script>
           <script id="snap-boot">
 /* ===== master22 (2026-12-09): スナップショット即時表示ブート =====
    前回セッションで保存された fullstate の snap（科目ごとの解決済み
@@ -7342,7 +7372,7 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
             </div>
             <p style="margin:18px 8px 0;font-size:12px;line-height:1.7;color:#8a8a95;text-align:center">本アプリは、時間割・出欠・課題の管理と科目情報の閲覧ができるサービスです。履修登録など正式な手続きは大学の公式システムで行ってください。</p>
             <div style="text-align:center;padding:20px 0 8px;font-size:12px;color:#8a8a95"><a href="terms.html" style="color:#8a8a95;text-decoration:none">利用規約</a><span style="margin:0 10px;color:#c9c9d1">|</span><a href="privacy.html" style="color:#8a8a95;text-decoration:none">プライバシーポリシー</a></div>
-            <p id="web-ver" style="margin:0 8px 4px;font-size:11px;color:#8a8a95;text-align:center">Web master75</p>
+            <p id="web-ver" style="margin:0 8px 4px;font-size:11px;color:#8a8a95;text-align:center">Web master76</p>
             
           </div>
 
@@ -20925,6 +20955,17 @@ function __splitGrading(rows){
         for (var i = 0; i < s.length; i++){ h = ((h << 5) - h + s.charCodeAt(i)) | 0; }
         return s.length + ":" + h;
       }
+      /* master76: スナップショット採用の形状ガード。ハッシュが
+         一致しても、保存済み snap の表示形状（行数・オンデマ・
+         土曜）が現在の導出と食い違う場合は採用せず、通常描画で
+         描き直す。 */
+      function __snapShapeOk(){
+        try {
+          var d = JSON.parse(localStorage.getItem(__fsKey()) || "null");
+          if (!d || !d.snap) return true;
+          return d.snap.maxP === TT_MAXP && !!d.snap.showOd === !!TT_SHOW_OD && !!d.snap.showSat === !!TT_SHOW_SAT;
+        } catch (e) { return true; }
+      }
       function __buildSnap(o){
         /* 版数（2026-12-10 master34）: カタログの有無は保存の条件では
            ない。placedRecs 由来の COURSES だけでも完全な時間割が描ける
@@ -21515,6 +21556,14 @@ function __splitGrading(rows){
           var d = JSON.parse(fullstateStr);
           if (!d || d.v !== 1) return false;
           delete d.friends;
+          /* master76: クラウドから snap と ttMaxP は取り込まない。
+             snap は送信側の版が焼いた描画キャッシュ、ttMaxP は
+             送信側の導出規則の結果であり、どちらも受信側の現行
+             コードが自分の導出で決める。旧版を動かし続ける端末が
+             旧形状の状態を送り続けても、この端末の表示行数と
+             起動描画がそれに引きずられないための措置。 */
+          delete d.snap;
+          delete d.ttMaxP;
           /* 端末側にしか無い項目（プロフィール・自分の投稿控え・友だち）は
              この端末の現物を保持する（クラウドのペイロードには含まれない） */
           var cur = null;
@@ -21696,7 +21745,7 @@ function __splitGrading(rows){
           var __skipGrid = false;
           try {
             var __g = document.getElementById("tt-grid");
-            __skipGrid = !!(__painted && __painted.key === __fsKey() && __painted.hash === __snapHashOf(__snapshot()) && __painted.dv === __ttDataVersion() && __g && __g.getAttribute("data-snap") === "1");
+            __skipGrid = !!(__painted && __painted.key === __fsKey() && __painted.hash === __snapHashOf(__snapshot()) && __painted.dv === __ttDataVersion() && __g && __g.getAttribute("data-snap") === "1" && __snapShapeOk());
           } catch (e) {}
           if (__skipGrid){
             /* スナップショット描画をそのまま採用する。renderTT が付けていた
