@@ -4205,7 +4205,7 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
    保存内容（時間割・課題・出欠・プロフィール等）には触れない。 */
 (function(){
   try {
-    var V = "76";
+    var V = "77";
     var K = "komazawa-mikata-webmig-v1";
     if (localStorage.getItem(K) === V) return;
     var keys = [];
@@ -5305,6 +5305,13 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
               if (tb) tb.addEventListener('click', function(){ showTeacher(c.teacher); });
               var wb=document.getElementById('rev-write'), form=document.getElementById('rev-form');
               var rate={r:0, j:0, f:0, t:0}, attVal='', tagVals=[], lineVal='', gradeVal='';
+              /* master77: 自分の既存レビューがある科目では、タブのフォームも
+                 新規ではなく編集として開く（従来は常に空フォームで、再投稿すると
+                 fac/nen が空で上書きされていた）。 */
+              var ownRv66=null;
+              var myUid66f=(window.__fbAccount && window.__fbAccount.uid) || '';
+              if (myUid66f && c.raw){ for (var oi66=0; oi66<c.raw.length; oi66++){ var fx66=c.raw[oi66] && c.raw[oi66].full; if (fx66 && fx66.uid===myUid66f){ ownRv66=fx66; break; } } }
+              if (ownRv66){ rate={r:ownRv66.rakutan||0, j:ownRv66.juujitsu||0, f:ownRv66.failRisk||0, t:ownRv66.testDiff||0}; attVal=ownRv66.attendance||''; tagVals=(ownRv66.tags||[]).slice(); lineVal=ownRv66.line||''; gradeVal=ownRv66.grade||''; }
               function starBtns(el, key){
                 el.innerHTML=[1,2,3,4,5].map(function(n){ return '<button type="button" class="rev-star-btn" data-n="'+n+'">★</button>'; }).join('');
                 el.querySelectorAll('.rev-star-btn').forEach(function(b){
@@ -5350,6 +5357,18 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
                   document.querySelectorAll('#rev-grades .rev-lv-chip').forEach(function(x){ x.classList.toggle('on', x.getAttribute('data-grade')===gradeVal); });
                 });
               });
+              if (ownRv66){
+                var paint66=function(id, v){ var el=document.getElementById(id); if (el) el.querySelectorAll('.rev-star-btn').forEach(function(x){ x.classList.toggle('on', parseInt(x.getAttribute('data-n'),10)<=v); }); };
+                paint66('rev-rate-r', rate.r); paint66('rev-rate-j', rate.j); paint66('rev-rate-f', rate.f); paint66('rev-rate-t', rate.t);
+                document.querySelectorAll('#rev-att .rev-att-chip').forEach(function(x){ x.classList.toggle('on', x.getAttribute('data-att')===attVal); });
+                document.querySelectorAll('#rev-tags .rev-lv-chip').forEach(function(x){ x.classList.toggle('on', tagVals.indexOf(x.getAttribute('data-tag'))>=0); });
+                document.querySelectorAll('#rev-lines .rev-lv-chip').forEach(function(x){ x.classList.toggle('on', x.getAttribute('data-line')===lineVal); });
+                document.querySelectorAll('#rev-grades .rev-lv-chip').forEach(function(x){ x.classList.toggle('on', x.getAttribute('data-grade')===gradeVal); });
+                var lf66=document.getElementById('rev-line-free'); if (lf66 && lineVal && REV_LINES.indexOf(lineVal)<0) lf66.value=lineVal;
+                var cm66=document.getElementById('rev-comment'); if (cm66) cm66.value=ownRv66.comment||'';
+                var sb66=document.getElementById('rev-submit'); if (sb66){ sb66.disabled=!(rate.r>0 && rate.j>0); sb66.textContent='更新する'; }
+                if (wb) wb.textContent='自分のレビューを編集する';
+              }
               if (wb) wb.addEventListener('click', function(){ form.hidden=false; wb.hidden=true; form.scrollIntoView({block:'nearest'}); });
               var cb=document.getElementById('rev-form-close'); if (cb) cb.addEventListener('click', function(){ form.hidden=true; wb.hidden=false; });
               document.getElementById('rev-submit').addEventListener('click', function(){
@@ -5360,7 +5379,7 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
                   ugcToast66('不適切な表現が含まれているため投稿できません。内容を見直してください。');
                   return;
                 }
-                var obj={ code:c.code, teacher:c.teacher, year:2026, term:'', rakutan:rate.r, juujitsu:rate.j, osusume:0, failRisk:rate.f, testDiff:rate.t, attendance:attVal, grade:gradeVal, tags:tagVals.slice(), line:lineVal, comment:cmt, fac:'', nen:'' };
+                var obj={ code:c.code, teacher:c.teacher, year:2026, term:'', rakutan:rate.r, juujitsu:rate.j, osusume:0, failRisk:rate.f, testDiff:rate.t, attendance:attVal, grade:gradeVal, tags:tagVals.slice(), line:lineVal, comment:cmt, fac:(ownRv66? (ownRv66.fac||'') : ''), nen:(ownRv66? (ownRv66.nen||'') : '') };
                 if (window.__fbAccount && typeof window.__fbSaveReview==='function'){ try { window.__fbSaveReview(obj); } catch(e){} }
                 var store=realByCode[c.code] || (realByCode[c.code]={teacher:c.teacher, reviews:[]});
                 store.reviews.push({ id:'local_'+Date.now(), j:rate.j, r:rate.r, f:rate.f, t:rate.t, att:attVal, text:((lineVal? lineVal+' ':'')+(cmt||'')).trim() || '（コメントなし）', meta:'あなた ・ たった今', ts:Date.now(), full:Object.assign({}, obj, {ts:Date.now()}) });
@@ -7372,7 +7391,7 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
             </div>
             <p style="margin:18px 8px 0;font-size:12px;line-height:1.7;color:#8a8a95;text-align:center">本アプリは、時間割・出欠・課題の管理と科目情報の閲覧ができるサービスです。履修登録など正式な手続きは大学の公式システムで行ってください。</p>
             <div style="text-align:center;padding:20px 0 8px;font-size:12px;color:#8a8a95"><a href="terms.html" style="color:#8a8a95;text-decoration:none">利用規約</a><span style="margin:0 10px;color:#c9c9d1">|</span><a href="privacy.html" style="color:#8a8a95;text-decoration:none">プライバシーポリシー</a></div>
-            <p id="web-ver" style="margin:0 8px 4px;font-size:11px;color:#8a8a95;text-align:center">Web master76</p>
+            <p id="web-ver" style="margin:0 8px 4px;font-size:11px;color:#8a8a95;text-align:center">Web master77</p>
             
           </div>
 
@@ -7532,7 +7551,7 @@ window.__loadCourses = function(){
       s.onerror = function(){
         if (s.parentNode) s.parentNode.removeChild(s);
         if (n < 1) setTimeout(function(){ attempt(n + 1); }, 2000);
-        else { window.__coursesPromise = null; resolve(); }
+        else { window.__coursesPromise = null; var wsF = window.__coursesWaiters; window.__coursesWaiters = []; wsF.forEach(function(f){ try { f(); } catch (e) {} }); resolve(); }
       };
       document.head.appendChild(s);
     };
@@ -14788,7 +14807,7 @@ function __splitGrading(rows){
           PERIODS.forEach(function(p){
             var c = courseAt(d, p.n);
             if (!c || isOnDemandRec(c)) return;
-            tt.push({ code:c.code, name:dispTitle(c), day:d, period:p.n, room:c.room || "" });
+            tt.push({ code:c.code, name:dispTitle(c), day:d, period:p.n, room:c.room || "", hue:hueIdxOf(c), den:densityOf(c) });
           });
         }
         var ov = [];
@@ -14946,8 +14965,10 @@ function __splitGrading(rows){
       }
       /* 相手の週間時間割グリッド：自分の時間割（renderTT）と同じ
          .tt / .cell の見た目で、相手の sharedCal.tt を曜限に並べる。
-         色は科目コードから自分の時間割と同じ規則（hueForCode＋deep）で
-         決める。今日の列には、今日の日付の ov（休講・教室変更）を
+         色は共有ペイロードに載った本人の設定（hue/den）をそのまま使い、
+         載っていない旧データは自分の時間割の既定（パープル×濃い）で描く。
+         master77: 科目コードのハッシュで勝手に色を付ける旧規則（実機で
+         レインボー表示になった）を廃止。今日の列には、今日の日付の ov（休講・教室変更）を
          自分の時間割と同じ作法（休＝バッジ＋減色地、教室変更＝
          新しい教室＋バッジ）で反映する。読み取り専用（ボタンにしない）。
          旧形式の共有データに ev（予定）が残っていても読まない（第25弾）。 */
@@ -14978,7 +14999,7 @@ function __splitGrading(rows){
           visDays.forEach(function(di){
             var t = byCell[di + "|" + p.n];
             if (t){
-              var shim = { code:t.code, title:t.name || "", hueIdx:hueForCode(t.code), density:"light" };
+              var shim = { code:t.code, title:t.name || "", hueIdx:(typeof t.hue === "number" ? t.hue : COURSE_HUES.length - 1), density:(t.den || "deep") };
               var o = (di === TODAY7) ? ovToday[t.code] : null;
               var isCancel = !!(o && o.type === "cancel");
               var roomTxt = (o && o.type === "room") ? (o.room || "") : (t.room || "");
@@ -14997,7 +15018,7 @@ function __splitGrading(rows){
           visDays.forEach(function(di){
             var t8 = byCell[di + "|8"];
             if (t8){
-              var shim8 = { code:t8.code, title:t8.name || "", hueIdx:hueForCode(t8.code), density:"light" };
+              var shim8 = { code:t8.code, title:t8.name || "", hueIdx:(typeof t8.hue === "number" ? t8.hue : COURSE_HUES.length - 1), density:(t8.den || "deep") };
               var o8 = (di === TODAY7) ? ovToday[t8.code] : null;
               var isCancel8 = !!(o8 && o8.type === "cancel");
               var roomTxt8 = (o8 && o8.type === "room") ? (o8.room || "") : (t8.room || "");
@@ -18683,7 +18704,11 @@ function __splitGrading(rows){
         });
         var wt = sec.querySelector(".crv-write-top");
         if (wt) wt.addEventListener("click", function(){
-          renderCreviewForm();
+          /* master77: crvForm は openCreview 時点の snapshot で、Firestore
+             取得（crevRequestRemote）が後着すると自分のレビューが未反映の
+             空 state のままになる。開く瞬間に crevMineFor で引き直すため、
+             openCreview(c, "form") で state を作り直してからフォームを開く。 */
+          openCreview(c, "form");
           var b2 = document.getElementById("creview-body");
           if (b2) b2.scrollTop = 0;
         });
@@ -33211,7 +33236,7 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
         const revMap = (d) => {
           const v = d.data() || {};
           return {
-            id: d.id, code: v.courseCode || "", teacher: v.teacher || "", year: v.year || 0, term: v.term || "",
+            id: d.id, code: v.courseCode || "", teacher: v.teacher || "", year: Number(v.year) || 0, term: v.term || "",
             rakutan: v.rakutan || 0, juujitsu: v.juujitsu || 0, osusume: v.osusume || 0,
             failRisk: v.failRisk || 0, testDiff: v.testDiff || 0, attendance: v.attendance || "",
             grade: v.grade || "", tags: Array.isArray(v.tags) ? v.tags : [], line: v.line || "", comment: v.comment || "",
