@@ -4205,7 +4205,7 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
    保存内容（時間割・課題・出欠・プロフィール等）には触れない。 */
 (function(){
   try {
-    var V = "77";
+    var V = "80";
     var K = "komazawa-mikata-webmig-v1";
     if (localStorage.getItem(K) === V) return;
     var keys = [];
@@ -5679,6 +5679,28 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
               try { window.__fbLoadReviews(c.code, c.teacher); } catch(e){}
             }
             function loadAllListed(){ COURSES.forEach(loadCourseReviews); }
+            /* master78: 口コミタブは共有コレクションから全件を取り直す。
+               これが無いと表示は「開いた科目＋自分の投稿」の端末キャッシュ
+               蓄積だけになり、件数がアカウントごとにバラバラだった。 */
+            var revTabAllTs=0, revTabAllBusy=false;
+            window.__fbSetRevTabAll=function(list){
+              revTabAllBusy=false;
+              if (Array.isArray(list)){ revTabAllTs=Date.now(); if (list.length){ try { ingest(list); } catch(e){} } }
+            };
+            function loadRevTabAll(){
+              if (!window.__fbAccount || typeof window.__fbLoadRevTabAll!=='function') return;
+              if (revTabAllBusy) return;
+              if (Date.now()-revTabAllTs<60000) return;
+              revTabAllBusy=true;
+              try { window.__fbLoadRevTabAll(); } catch(e){ revTabAllBusy=false; }
+            }
+            /* タブバーはこのスクリプトより後ろに描画されるため、既存の
+               直接 addEventListener ではタブバーのボタンに届かない。
+               口コミタブへの遷移は委譲で拾う。 */
+            document.addEventListener('click', function(e){
+              var t=(e.target && e.target.closest) ? e.target.closest('[data-view="view-review"]') : null;
+              if (t) setTimeout(function(){ loadRevTabAll(); }, 300);
+            });
             function discoverLoads(){
               if (!window.__fbAccount || typeof window.__fbLoadReviews!=='function') return;
               var fName=document.getElementById('rev-in-name').value.trim(), fTeacher=document.getElementById('rev-in-teacher').value.trim();
@@ -5705,7 +5727,7 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
                 realByCode={}; loadedCodes={};
                 try{ var cache2=JSON.parse(localStorage.getItem(cacheKey())||'{}'); Object.keys(cache2).forEach(function(k){ if(cache2[k] && cache2[k].reviews) realByCode[k]=cache2[k]; }); }catch(e){}
                 rebuild(); renderAll();
-                if (uid){ refreshMine(); loadAllListed(); }
+                if (uid){ refreshMine(); loadAllListed(); revTabAllTs=0; var __vr=document.getElementById('view-review'); if (__vr && __vr.classList.contains('on')) loadRevTabAll(); }
               }
             }, 1200);
             setTimeout(function(){ clearInterval(ivAcct); }, 90000);
@@ -7391,7 +7413,7 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
             </div>
             <p style="margin:18px 8px 0;font-size:12px;line-height:1.7;color:#8a8a95;text-align:center">本アプリは、時間割・出欠・課題の管理と科目情報の閲覧ができるサービスです。履修登録など正式な手続きは大学の公式システムで行ってください。</p>
             <div style="text-align:center;padding:20px 0 8px;font-size:12px;color:#8a8a95"><a href="terms.html" style="color:#8a8a95;text-decoration:none">利用規約</a><span style="margin:0 10px;color:#c9c9d1">|</span><a href="privacy.html" style="color:#8a8a95;text-decoration:none">プライバシーポリシー</a></div>
-            <p id="web-ver" style="margin:0 8px 4px;font-size:11px;color:#8a8a95;text-align:center">Web master77</p>
+            <p id="web-ver" style="margin:0 8px 4px;font-size:11px;color:#8a8a95;text-align:center">Web master80</p>
             
           </div>
 
@@ -12462,7 +12484,7 @@ function __splitGrading(rows){
 
       /* ---------- syllabus list ---------- */
       var facFilter = "すべて";
-      var facOpen = true;
+      var facOpen = false;
       function renderFacFilter(){
         var facs = ["すべて"];
         COURSES.forEach(function(c){ var f = (c.fac || "").split(" ")[0]; if (!f || f === "（なし）") return; if (facs.indexOf(f)<0) facs.push(f); });
@@ -18390,8 +18412,11 @@ function __splitGrading(rows){
       window.__fbSetReviews = function(code, teacher, list){
         var k = crevKey(code, teacher);
         crevRemoteLoading[k] = false;
-        crevRemoteTs[k] = Date.now();
+        /* master78: 取得失敗（list=null）では取得時刻を刻まない。失敗でも
+           60秒キャッシュが効くと、開き直しても再取得されず「自分の分だけ」
+           の表示が固定されてしまうため。 */
         if (list){
+          crevRemoteTs[k] = Date.now();
           var myUid = crevMyUid();
           list.forEach(function(r){ r.remote = true; if (myUid && r.uid === myUid) r.mine = true; });
           crevRemote[k] = list;
@@ -33288,14 +33313,19 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
             const codes = revGroupCodesBw(code, teacher);
             const canonTeacher = revCanonBw(teacher || ((window.__LIGHT || []).find((c) => c.code === code) || {}).teacher, false);
             const byId = {};
+            const byIdAll = {};
             for (const cc of codes) {
               const snap = await getDocs(query(collection(db, "reviews"), where("courseCode", "==", cc), limit(100)));
               snap.forEach((d) => {
                 const r = revMap(d);
+                if (!byIdAll[r.id]) byIdAll[r.id] = r;
                 if (revCanonBw(r.teacher, false) === canonTeacher && !byId[r.id]) byId[r.id] = r;
               });
             }
-            const list = Object.values(byId).sort((a, b) => b.ts - a.ts).slice(0, 200);
+            /* master78: 教員名の正規化照合で全件落ちる場合は照合なしの
+               取得結果を使う（表記ゆれで他人の口コミが黙って消えないように）。 */
+            const picked = Object.keys(byId).length ? byId : byIdAll;
+            const list = Object.values(picked).sort((a, b) => b.ts - a.ts).slice(0, 200);
             done(list);
           } catch (e) {
             console.warn("レビューの読み込みに失敗しました", e);
@@ -33392,6 +33422,45 @@ function findAlignmentPattern(matrix, alignmentPatternQuads, topRight, topLeft, 
             done(list);
           } catch (e) {
             console.warn("全レビューの読み込みに失敗しました", e);
+            done(null);
+          }
+        };
+
+        /* 口コミタブ用：共有レビューを全件（最大1000件・新しい順）読み込み、
+           本体側の __fbSetRevTabAll へ渡す。管理画面用の __fbLoadAllReviews
+           とは受け口を分ける（master78）。 */
+        window.__fbLoadRevTabAll = async () => {
+          const done = (list) => {
+            if (typeof window.__fbSetRevTabAll === "function") {
+              try { window.__fbSetRevTabAll(list); } catch (e) { /* 本体側の失敗を伝播させない */ }
+            }
+          };
+          if (!window.__fbAccount) { done(null); return; }
+          try {
+            const snap = await getDocs(query(collection(db, "reviews"), limit(1000)));
+            const list = [];
+            snap.forEach((d) => list.push(revMap(d)));
+            list.sort((a, b) => b.ts - a.ts);
+            done(list);
+          } catch (e) {
+            console.warn("口コミタブ用レビューの読み込みに失敗しました", e);
+            done(null);
+          }
+        };
+
+        /* アプリ内アップデート告知用：announce/app-version を読み、本体側の
+           __fbSetAppVersion へ渡す（master79）。ドキュメントが無ければ null。 */
+        window.__fbLoadAppVersion = async () => {
+          const done = (data) => {
+            if (typeof window.__fbSetAppVersion === "function") {
+              try { window.__fbSetAppVersion(data); } catch (e) { /* 本体側の失敗を伝播させない */ }
+            }
+          };
+          if (!window.__fbAccount) { done(null); return; }
+          try {
+            const snap = await getDoc(doc(db, "announce", "app-version"));
+            done(snap.exists() ? (snap.data() || {}) : null);
+          } catch (e) {
             done(null);
           }
         };
@@ -35066,6 +35135,76 @@ window.__catChip = function(c){
 <style id="attmodel-fix">
       #sheet-course .plan li.plan-note{ color:var(--app-sub); cursor:default; }
 </style>
+<style id="upd-notice-style">
+  #upd-ov{ position:fixed; inset:0; background:rgba(20,12,30,.45); display:flex; align-items:center; justify-content:center; padding:24px; z-index:99990; }
+  #upd-card{ background:var(--app-card,#fff); border-radius:18px; padding:22px 20px 18px; max-width:340px; width:100%; box-shadow:0 18px 44px rgba(25,10,15,.25); }
+  #upd-t{ font-size:16.5px; font-weight:800; color:var(--app-ink); text-align:center; }
+  #upd-b{ font-size:14px; line-height:1.75; color:var(--app-ink); margin:12px 0 18px; }
+  #upd-go{ display:block; width:100%; border:none; background:var(--claret); color:#fff; border-radius:999px; padding:13px 16px; font:inherit; font-size:15px; font-weight:800; cursor:pointer; }
+  #upd-later{ display:block; width:100%; border:none; background:none; color:var(--app-sub); padding:11px 16px 2px; font:inherit; font-size:14px; font-weight:700; cursor:pointer; }
+  #upd-later[hidden]{ display:none !important; }
+</style>
+<script id="upd-notice-js">
+/* アプリ内アップデート告知（master79）：サーバー側 announce/app-version の
+   latestWeb / minWeb と自分の Web 版（マイページ表記 masterNN）を比べ、
+   新しい版があればダイアログを出す。強制は minWeb が自分の版より大きい時だけ
+   （「後で」を出さない）。「後で」は同じ版を24時間出さない。
+   ドキュメントが無い・読めない場合は何も出さない（安全側）。
+   ログイン機構には触らない。 */
+(function(){
+  var SNOOZE_KEY = "komazawa-mikata-updsnooze-v1";
+  var STORE_DEFAULT = "https://apps.apple.com/jp/app/id6844565785";
+  var shown = false, iv = null, tries = 0;
+  function ownVer(){
+    var el = document.getElementById("web-ver");
+    var m = el && /master(\d+)/.exec(el.textContent || "");
+    return m ? parseInt(m[1], 10) : 0;
+  }
+  function snoozed(latest){
+    try {
+      var s = JSON.parse(localStorage.getItem(SNOOZE_KEY) || "null");
+      return !!(s && s.ver === latest && Date.now() < s.until);
+    } catch (e) { return false; }
+  }
+  window.__fbSetAppVersion = function(data){
+    if (shown || !data) return;
+    var latest = parseInt(data.latestWeb, 10) || 0;
+    var min = parseInt(data.minWeb, 10) || 0;
+    var own = ownVer();
+    if (!own || latest <= own) return;
+    var force = min > own;
+    if (!force && snoozed(latest)) return;
+    shown = true;
+    var ov = document.createElement("div");
+    ov.id = "upd-ov";
+    ov.innerHTML = '<div id="upd-card" role="dialog" aria-modal="true" aria-labelledby="upd-t">'
+      + '<div id="upd-t">アップデートのお知らせ</div>'
+      + '<p id="upd-b">新しいバージョンがあります。より快適に使うために、アップデートをお願いします。</p>'
+      + '<button type="button" id="upd-go">アップデートする</button>'
+      + '<button type="button" id="upd-later"' + (force ? " hidden" : "") + '>後で</button>'
+      + '</div>';
+    document.body.appendChild(ov);
+    var url = (typeof data.storeUrl === "string" && data.storeUrl) || STORE_DEFAULT;
+    document.getElementById("upd-go").addEventListener("click", function(){
+      try { window.open(url, "_blank"); } catch (e) {}
+      if (!force) ov.remove();
+    });
+    var later = document.getElementById("upd-later");
+    if (later) later.addEventListener("click", function(){
+      try { localStorage.setItem(SNOOZE_KEY, JSON.stringify({ ver: latest, until: Date.now() + 24 * 60 * 60 * 1000 })); } catch (e) {}
+      ov.remove();
+    });
+  };
+  iv = setInterval(function(){
+    tries++;
+    if (shown || tries > 90) { clearInterval(iv); return; }
+    if (window.__fbAccount && typeof window.__fbLoadAppVersion === "function"){
+      clearInterval(iv);
+      try { window.__fbLoadAppVersion(); } catch (e) {}
+    }
+  }, 1000);
+})();
+</script>
 <script id="boot-diag-js">
 /* 起動計測（2026-12-10 master34・Sophia #375 移植）：計測レコードの保存
    フォールバックのみ。計測本体は head の boot-diag-core。ここが壊れても
