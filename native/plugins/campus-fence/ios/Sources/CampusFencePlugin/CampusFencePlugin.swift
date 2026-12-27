@@ -314,10 +314,10 @@ public class CampusFencePlugin: CAPPlugin, CAPBridgedPlugin, CLLocationManagerDe
             }
             self.stopSLC()
             self.stopMonitor()
-            UserDefaults.standard.removeObject(forKey: self.defaultsPendingKey)
-            UserDefaults.standard.removeObject(forKey: self.defaultsEntriesKey)
-            UserDefaults.standard.removeObject(forKey: self.defaultsMonitoringSinceKey)
-            UserDefaults.standard.removeObject(forKey: self.defaultsInsideKey)
+            /* master59: 未処理の証拠（保留フィックス・入場記録・監視開始
+               時刻・在圏状態）は OFF でも破棄しない。判定の証拠ストア
+               （stayEvents）と同じく残し、再 ON 後の遡及判定に使える
+               ままにする。OFF で消すのはフェンス登録と有効フラグだけ。 */
             self.pendingEntryTimes.removeAll()
             self.lastStateEntryAt.removeAll()
             call.resolve(["status": Self.authString(self.manager.authorizationStatus)])
