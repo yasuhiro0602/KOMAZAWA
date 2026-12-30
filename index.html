@@ -4205,7 +4205,7 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
    保存内容（時間割・課題・出欠・プロフィール等）には触れない。 */
 (function(){
   try {
-    var V = "82";
+    var V = "84";
     var K = "komazawa-mikata-webmig-v1";
     if (localStorage.getItem(K) === V) return;
     var keys = [];
@@ -7413,7 +7413,7 @@ html.app-standalone body{ overscroll-behavior:none; -webkit-touch-callout:none; 
             </div>
             <p style="margin:18px 8px 0;font-size:12px;line-height:1.7;color:#8a8a95;text-align:center">本アプリは、時間割・出欠・課題の管理と科目情報の閲覧ができるサービスです。履修登録など正式な手続きは大学の公式システムで行ってください。</p>
             <div style="text-align:center;padding:20px 0 8px;font-size:12px;color:#8a8a95"><a href="terms.html" style="color:#8a8a95;text-decoration:none">利用規約</a><span style="margin:0 10px;color:#c9c9d1">|</span><a href="privacy.html" style="color:#8a8a95;text-decoration:none">プライバシーポリシー</a></div>
-            <p id="web-ver" style="margin:0 8px 4px;font-size:11px;color:#8a8a95;text-align:center">Web master82</p>
+            <p id="web-ver" style="margin:0 8px 4px;font-size:11px;color:#8a8a95;text-align:center">Web master84</p>
             
           </div>
 
@@ -7641,6 +7641,36 @@ window.__whenCoursesReady = function(cb){
         var td = new Date(nw.getFullYear(), nw.getMonth(), nw.getDate());
         var w = Math.floor(Math.round((td - st) / 86400000) / 7) + 1;
         return w < 1 ? 1 : w;
+      }
+      /* master83（2026-12-29・週目表示の直し）: 授業の週の数え方。
+         学期開始日から7日ごとの区切りで数え、全学休講・休業だけで
+         埋まった区切りは数えない。学期の授業最終日（公式学年暦:
+         前期 2026-07-21 / 後期 2027-01-09）で止める。
+         curWeekFor（暦どおりの週）は出欠・今週判定の模型が使うので
+         変えず、こちらは「◯週目」表示専用。 */
+      var TERM_ENDS = { spring: "2026-07-21", autumn: "2027-01-09" };
+      function teachWeekFor(term){
+        var s = TERM_STARTS[term] || TERM_STARTS[TT_TERM];
+        if (!s) return 8;
+        var p = s.split("-");
+        var st = new Date(+p[0], +p[1] - 1, +p[2]);
+        var nw = new Date();
+        var td = new Date(nw.getFullYear(), nw.getMonth(), nw.getDate());
+        var e = TERM_ENDS[term] || TERM_ENDS[TT_TERM];
+        if (e){ var q = e.split("-"); var en = new Date(+q[0], +q[1] - 1, +q[2]); if (td > en) td = en; }
+        if (td < st) return 1;
+        var span = Math.floor(Math.round((td - st) / 86400000) / 7) + 1;
+        var n = 0;
+        for (var w = 1; w <= span; w++){
+          var has = false;
+          for (var k = 0; k < 7; k++){
+            var d = new Date(st.getFullYear(), st.getMonth(), st.getDate() + (w - 1) * 7 + k);
+            if (d.getDay() === 0) continue;
+            if (isClassDay(d)){ has = true; break; }
+          }
+          if (has) n++;
+        }
+        return n < 1 ? 1 : n;
       }
       var CUR_WEEK = 8; /* 旧互換のための残置。実際の週判定は curWeekFor(c.term) */
 
@@ -11691,6 +11721,7 @@ function __splitGrading(rows){
         if (!gradHtml && c.grading && c.grading.length){ /*KOMAZAWA-MOCK-GRADING-TEXT*/ var gtxt = c.grading.filter(function(g){ return g && g[0]; }).map(function(g){ var gn2 = (g[1] && g[1] !== "\uFF08なし\uFF09" && g[1] !== "なし") ? g[1] : ""; return '<li><span>'+esc(g[0])+(gn2?'<span class="gn">'+esc(gn2)+'</span>':"")+'</span></li>'; }).join(""); if (gtxt) gradHtml = '<ul class="grade-legend">' + gtxt + '</ul>'; }
         if (!sessState[code]) sessState[code] = {};
         var SESS_LABEL = { a:"出席", l:"遅刻", x:"欠席", c:"休講" };
+        var planSessTotal = 0;
         var planHtml = (function(){
           var items = planItems(c);
           /* 通年: この学期の回だけを出す（春＝第1〜15回／秋＝第16〜30回）。
@@ -11704,6 +11735,7 @@ function __splitGrading(rows){
             });
           }
           var sessTotal = items.filter(function(x){ return x.kind === "s"; }).length;
+          planSessTotal = sessTotal;
           var slotsN = offeringSlots(c).length;
           var wkNow = curWeekFor(c.term);
           var ord = (__pr ? __pr.from : 0) - 1; var curPart = null;
@@ -11830,7 +11862,7 @@ function __splitGrading(rows){
           '</ul>' +
           courseSchedHTML(c) +
           '<div class="panel"><div class="ph">成績評価</div>'+gradHtml+'</div>' +
-          '<div class="panel"><div class="ph">授業計画 <span class="weekpill">'+curWeekFor(c.term)+'週目</span></div>'+planHtml+
+          '<div class="panel"><div class="ph">授業計画 <span class="weekpill">'+(planSessTotal > 0 ? Math.min(teachWeekFor(c.term), planSessTotal) : teachWeekFor(c.term))+'週目</span></div>'+planHtml+
             (geoAutos.some(function(d){ return d.code===code; }) ? '<p class="src-note" style="margin-top:10px;line-height:1.75">キャンパスにいた記録で<b>自動で埋まった回</b>は、違ったらその回をタップで修正できます（本人記録が優先）<br>確定は不要</p>' : '') +
             '<p class="src-note" style="margin-top:8px">'+(function(){ var __a = annualOf(c), __r3 = annualRange(c); return __a ? 'この授業は通年で全'+__a.total+'回です（'+(c.term === "spring" ? "春学期" : "秋学期")+'は第'+(__r3.from+1)+'〜'+__r3.to+'回）' : 'この授業は全'+sessionItems(c).length+'回です'; })() + (function(){ var pi = planItems(c); var np = 0, nn = 0; pi.forEach(function(x){ if (x.kind === "p") np++; if (x.kind === "n") nn++; }); var t = ""; if (np) t += "。部の概要" + np + "件"; if (nn) t += (np ? "と" : "。") + "備考" + nn + "件"; if (t) t += "は授業回数に含めていません"; return t; })() + '。進行は休講・補講で前後します。各回をタップすると、その回だけの出欠を記録できます。</p>' + (planConf(c) === 'unresolved' ? '<p class="src-note" style="margin-top:8px">この科目はシラバスの記載形式のため、授業内容と開催回の対応が確定していません。出欠は開催順に記録されます。</p>' : '') + '</div>' +
           (function(){
@@ -12632,15 +12664,19 @@ function __splitGrading(rows){
       }
 
       /* ---------- timeline ---------- */
+      /* master84（2026-12-29）: 駒澤大学公式「主な年間スケジュール
+         （2026年度）」で照合した行事のみ。前版は他大学のデータだった
+         （12/3全学休講・補講日・1/25授業最終日などは駒澤に存在しない）。 */
       var TIMELINE = [
-        ["12/3","木","全学休講日","授業はありません（学事暦の指定日）。"],
-        ["12/12","土","補講日","土曜ですが補講の可能性があります。自分の科目の掲示を確認。"],
-        ["12/19","土","補講日","同上。冬期休業直前の最後の補講日。"],
-        ["12/24–1/6","","冬期休業","授業なし。図書館等の開館時間も変わります。"],
-        ["1/9","土","補講日","年明けの補講日。"],
-        ["1/22–23","","全学休講日","試験直前の休講日。"],
-        ["1/25","月","秋学期 授業最終日","4Qの授業はここまで。"],
-        ["1/26–2/2","","秋学期 期末試験期間","定期試験はこの期間。時間割は通常と異なります。"]
+        ["12/23","水","全学休業","休日授業日の振替で全学休業。授業はありません。"],
+        ["12/25","金","全学休業","休日授業日の振替で全学休業。授業はありません。"],
+        ["12/26–1/3","","冬期休業","授業なし。図書館等の開館時間も変わります。"],
+        ["1/4","月","全学休業","休日授業日の振替で全学休業。授業はありません。"],
+        ["1/5","火","授業再開","冬期休業明け、授業のある日です。"],
+        ["1/9","土","後期授業最終日","後期の授業はここまで。"],
+        ["1/12–14","","期末試験期間","後期・通年科目の定期試験（集中試験）。時間割は通常と異なります。"],
+        ["1/18–25","","期末試験期間","後期・通年科目の定期試験。時間割は通常と異なります。"],
+        ["2/12","金","全学休業","休日授業日の振替で全学休業。授業はありません。"]
       ];
       var tlEl = document.getElementById("timeline");
       if (tlEl) tlEl.innerHTML = TIMELINE.map(function(t){
@@ -13101,7 +13137,7 @@ function __splitGrading(rows){
         "2026-05-06": ["class", "授業日（振替休日ですが授業日です）"],
         "2026-07-20": ["class", "授業日（海の日ですが授業日です）"],
         "2026-09-16": ["class", "後期授業開始"],
-        "2026-09-19": ["break", "9月卒業式"],
+        "2026-09-19": ["class", "授業日（9月卒業式の日ですが授業日です）"],
         "2026-09-21": ["class", "授業日（敬老の日ですが授業日です）"],
         "2026-10-12": ["class", "授業日（スポーツの日ですが授業日です）"],
         "2026-10-15": ["off", "全学休業（開校記念日）"],
@@ -13132,7 +13168,7 @@ function __splitGrading(rows){
         if (ds>="2026-07-24" && ds<="2026-07-30") return ["exam","試験期間（前期科目定期試験 7/24–7/30）"];
         if (ds>="2027-01-12" && ds<="2027-01-14") return ["exam","試験期間（後期・通年科目定期試験（集中試験） 1/12–1/14）"];
         if (ds>="2027-01-18" && ds<="2027-01-25") return ["exam","試験期間（後期・通年科目定期試験 1/18–1/25）"];
-        if (dow===0 || dow===6) return ["off","休講日（週末）"];
+        if (dow===0) return ["off","休講日（週末）"]; /* master84: 土曜は通常授業日（駒澤は土曜授業あり）。土曜の休講は NO_CLASS_DATES / CAL_SPECIAL / 休業・試験の範囲で判定する */
         if (typeof NO_CLASS_DATES !== "undefined" && NO_CLASS_DATES[ds]) return ["off","休講日（全学休講）"];
         if ((ds>="2026-04-11" && ds<="2026-07-21") || (ds>="2026-09-16" && ds<="2027-01-09")) return ["class","授業日"];
         return ["off","授業期間外"];
